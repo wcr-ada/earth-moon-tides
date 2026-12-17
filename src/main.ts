@@ -3,7 +3,11 @@ import { EarthMoonScene } from './scene/EarthMoonScene';
 import { LunarInteriorScene } from './scene/LunarInteriorScene';
 import { HudPanels } from './hud/HudPanels';
 import { AmbientSynth } from './audio/AmbientSynth';
+import { Lang, TRANSLATIONS } from './i18n';
 import { MEAN_DISTANCE_KM, ORBIT_ECCENTRICITY, SimulationState } from './types';
+
+let currentLang: Lang = (localStorage.getItem('tides-lang') as Lang) === 'en' ? 'en' : 'zh';
+let audioEnabled = false;
 
 const state: SimulationState = {
   phase: 0.48,
@@ -29,7 +33,7 @@ const synth = new AmbientSynth();
 
 const hud = new HudPanels((targetPhase) => {
   state.phase = targetPhase;
-});
+}, currentLang);
 
 const btnPlay = document.getElementById('btn-play') as HTMLButtonElement;
 const sliderSpeed = document.getElementById('slider-speed') as HTMLInputElement;
@@ -37,10 +41,36 @@ const valSpeed = document.getElementById('val-speed') as HTMLSpanElement;
 const btnLabels = document.getElementById('btn-labels') as HTMLButtonElement;
 const btnAudio = document.getElementById('btn-audio') as HTMLButtonElement;
 const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
+const btnLang = document.getElementById('btn-lang') as HTMLButtonElement;
+
+function applyLanguage(lang: Lang): void {
+  currentLang = lang;
+  localStorage.setItem('tides-lang', lang);
+  document.documentElement.lang = lang;
+
+  const t = TRANSLATIONS[lang];
+  document.title = t.pageTitle;
+
+  document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
+    const key = el.dataset.i18n as keyof typeof t;
+    const val = t[key];
+    if (typeof val === 'string') {
+      el.textContent = val;
+    }
+  });
+
+  btnPlay.textContent = state.paused ? t.play : t.pause;
+  btnAudio.textContent = audioEnabled ? t.audioOn : t.audioOff;
+  btnLang.textContent = t.langBtn;
+
+  hud.setLang(lang);
+  mainScene.setLang(lang);
+}
 
 function togglePlay(): void {
   state.paused = !state.paused;
-  btnPlay.textContent = state.paused ? '▶ Play' : '⏸ Pause';
+  const t = TRANSLATIONS[currentLang];
+  btnPlay.textContent = state.paused ? t.play : t.pause;
 }
 
 btnPlay.addEventListener('click', togglePlay);
@@ -63,12 +93,17 @@ btnLabels.addEventListener('click', () => {
 });
 
 btnAudio.addEventListener('click', () => {
-  const on = synth.toggle();
-  btnAudio.textContent = on ? '🔊 Audio' : '🔇 Audio';
-  btnAudio.classList.toggle('active', on);
+  audioEnabled = synth.toggle();
+  const t = TRANSLATIONS[currentLang];
+  btnAudio.textContent = audioEnabled ? t.audioOn : t.audioOff;
+  btnAudio.classList.toggle('active', audioEnabled);
 });
 
 btnReset.addEventListener('click', () => mainScene.resetCamera());
+
+btnLang.addEventListener('click', () => {
+  applyLanguage(currentLang === 'zh' ? 'en' : 'zh');
+});
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') {
@@ -81,6 +116,9 @@ window.addEventListener('keydown', (e) => {
     mainScene.resetCamera();
   }
 });
+
+// Initialize language on boot
+applyLanguage(currentLang);
 
 let lastTs = performance.now();
 

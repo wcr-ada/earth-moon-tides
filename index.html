@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Earth-Moon Orbital Mechanics &amp; Tidal Simulation</title>
+    <title>地月轨道力学与潮汐流体 3D 模拟</title>
   </head>
   <body>
     <div id="app">
@@ -18,11 +18,11 @@
         <section class="hud-panel" id="panel-orbital">
           <header class="panel-header">
             <span class="panel-icon">◎</span>
-            <h2>ORBITAL MECHANICS</h2>
+            <h2 data-i18n="orbitalHeader">轨道力学</h2>
           </header>
           <div class="panel-body">
-            <div class="panel-subtitle">ORBITAL FORCE VECTORS</div>
-            <canvas id="canvas-orbital-vectors" width="320" height="168"></canvas>
+            <div class="panel-subtitle" data-i18n="orbitalSub">轨道受力矢量</div>
+            <canvas id="canvas-orbital-vectors" width="640" height="336"></canvas>
             <div class="telemetry-strip">
               <span>F<sub>g</sub> <strong id="val-force">1.98×10²⁰ N</strong></span>
               <span>v<sub>orb</sub> <strong id="val-velocity">1.022 km/s</strong></span>
@@ -33,22 +33,22 @@
         <section class="hud-panel" id="panel-tidal-cycle">
           <header class="panel-header">
             <span class="panel-icon">ⓘ</span>
-            <h2>TIDAL ANALYSIS</h2>
+            <h2 data-i18n="tidalHeader">潮汐分析</h2>
           </header>
           <div class="panel-body">
-            <div class="panel-subtitle">TIDAL AMPLITUDE OVER CYCLE</div>
-            <canvas id="canvas-tidal-cycle" width="320" height="158"></canvas>
+            <div class="panel-subtitle" data-i18n="tidalSub">朔望周期潮汐振幅</div>
+            <canvas id="canvas-tidal-cycle" width="640" height="316"></canvas>
           </div>
         </section>
 
         <section class="hud-panel" id="panel-spring-neap">
           <header class="panel-header">
             <span class="panel-icon">≋</span>
-            <h2>SPRING &amp; NEAP TIDES</h2>
+            <h2 data-i18n="springNeapHeader">大潮与小潮</h2>
           </header>
           <div class="panel-body">
-            <div class="panel-subtitle">TIDAL AMPLITUDE OVER CYCLE</div>
-            <canvas id="canvas-spring-neap" width="320" height="148"></canvas>
+            <div class="panel-subtitle" data-i18n="springNeapSub">周期潮汐振幅变化</div>
+            <canvas id="canvas-spring-neap" width="640" height="296"></canvas>
           </div>
         </section>
       </aside>
@@ -58,10 +58,13 @@
         <section class="hud-panel" id="panel-lunar-phases">
           <header class="panel-header">
             <span class="panel-icon">◑</span>
-            <h2>LUNAR PHASES</h2>
+            <h2 data-i18n="lunarPhasesHeader">月相周期</h2>
           </header>
           <div class="panel-body">
-            <div class="panel-subtitle">LUNAR PHASE CYCLE <span id="val-synodic-day" class="accent-pill">DAY 14.8</span></div>
+            <div class="panel-subtitle">
+              <span data-i18n="lunarPhasesSub">月相变化周期</span>
+              <span id="val-synodic-day" class="accent-pill">第 14.8 天</span>
+            </div>
             <div id="lunar-phase-grid" class="phase-grid"></div>
           </div>
         </section>
@@ -69,50 +72,50 @@
         <section class="hud-panel" id="panel-tidal-formation">
           <header class="panel-header">
             <span class="panel-icon">❖</span>
-            <h2>TIDAL FORMATION AMPLITUDE</h2>
+            <h2 data-i18n="formationHeader">潮汐形成振幅</h2>
           </header>
           <div class="panel-body">
-            <div class="panel-subtitle">RELATIVE TIDAL AMPLITUDE</div>
-            <canvas id="canvas-tidal-formation" width="320" height="168"></canvas>
+            <div class="panel-subtitle" data-i18n="formationSub">相对潮汐振幅对比</div>
+            <canvas id="canvas-tidal-formation" width="640" height="336"></canvas>
           </div>
         </section>
 
         <section class="hud-panel" id="panel-lunar-interior">
           <header class="panel-header">
             <span class="panel-icon">◉</span>
-            <h2>LUNAR INTERIOR CROSS-SECTION</h2>
+            <h2 data-i18n="interiorHeader">月球内部剖面</h2>
           </header>
           <div class="panel-body interior-body">
-            <div class="panel-subtitle">LUNAR INTERIOR &amp; ALIGNMENT</div>
+            <div class="panel-subtitle" data-i18n="interiorSub">内部结构与熔融核心</div>
             <div class="interior-stage">
               <div id="lunar-interior-canvas"></div>
               <div class="interior-legend">
                 <div class="legend-item">
                   <span class="dot crust"></span>
                   <div>
-                    <div class="legend-title">CRUST</div>
-                    <div class="legend-meta">~50 km Anorthosite</div>
+                    <div class="legend-title" data-i18n="crust">月壳 CRUST</div>
+                    <div class="legend-meta" data-i18n="crustMeta">约 50 km 斜长岩</div>
                   </div>
                 </div>
                 <div class="legend-item">
                   <span class="dot mantle"></span>
                   <div>
-                    <div class="legend-title">MANTLE</div>
-                    <div class="legend-meta">Silicate Rock</div>
+                    <div class="legend-title" data-i18n="mantle">月幔 MANTLE</div>
+                    <div class="legend-meta" data-i18n="mantleMeta">硅酸盐岩石层</div>
                   </div>
                 </div>
                 <div class="legend-item">
                   <span class="dot outer-core"></span>
                   <div>
-                    <div class="legend-title">OUTER CORE</div>
-                    <div class="legend-meta">Molten Fe-Ni</div>
+                    <div class="legend-title" data-i18n="outerCore">外核 OUTER CORE</div>
+                    <div class="legend-meta" data-i18n="outerCoreMeta">熔融铁镍层</div>
                   </div>
                 </div>
                 <div class="legend-item">
                   <span class="dot inner-core"></span>
                   <div>
-                    <div class="legend-title">INNER CORE</div>
-                    <div class="legend-meta">~1,600 K Solid</div>
+                    <div class="legend-title" data-i18n="innerCore">内核 INNER CORE</div>
+                    <div class="legend-meta" data-i18n="innerCoreMeta">约 1,600 K 固态</div>
                   </div>
                 </div>
               </div>
@@ -123,21 +126,23 @@
 
       <!-- Bottom Interactive Control Bar -->
       <footer class="control-bar">
-        <button id="btn-play" class="ctrl-btn primary" title="Play / Pause (Space)">⏸ Pause</button>
+        <button id="btn-play" class="ctrl-btn primary" title="Play / Pause (Space)">⏸ 暂停</button>
         <label class="speed-control">
-          <span>Speed</span>
+          <span data-i18n="speed">倍速</span>
           <input id="slider-speed" type="range" min="0.1" max="4" step="0.1" value="1" />
           <span id="val-speed">1.0×</span>
         </label>
         <div class="divider"></div>
-        <button class="ctrl-btn preset-btn" data-phase="0">New</button>
-        <button class="ctrl-btn preset-btn" data-phase="0.25">1st Qtr</button>
-        <button class="ctrl-btn preset-btn" data-phase="0.5">Full</button>
-        <button class="ctrl-btn preset-btn" data-phase="0.75">Last Qtr</button>
+        <button class="ctrl-btn preset-btn" data-phase="0" data-i18n="presetNew">新月</button>
+        <button class="ctrl-btn preset-btn" data-phase="0.25" data-i18n="presetFirstQtr">上弦月</button>
+        <button class="ctrl-btn preset-btn" data-phase="0.5" data-i18n="presetFull">满月</button>
+        <button class="ctrl-btn preset-btn" data-phase="0.75" data-i18n="presetLastQtr">下弦月</button>
         <div class="divider"></div>
-        <button id="btn-labels" class="ctrl-btn active" title="Toggle 3D Labels (L)">Labels</button>
-        <button id="btn-audio" class="ctrl-btn" title="Toggle Space Ambient Audio">🔇 Audio</button>
-        <button id="btn-reset" class="ctrl-btn" title="Reset Camera (R)">Reset View</button>
+        <button id="btn-labels" class="ctrl-btn active" title="Toggle 3D Labels (L)" data-i18n="labels">标注</button>
+        <button id="btn-audio" class="ctrl-btn" title="Toggle Space Ambient Audio">🔇 音效</button>
+        <button id="btn-reset" class="ctrl-btn" title="Reset Camera (R)" data-i18n="resetView">重置视角</button>
+        <div class="divider"></div>
+        <button id="btn-lang" class="ctrl-btn active" title="Switch Language / 切换中英文">中 / EN</button>
       </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>
