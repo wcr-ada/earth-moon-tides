@@ -647,7 +647,7 @@ export class EarthMoonScene {
     this.isOverview = true;
   }
 
-  public update(state: SimulationState): void {
+  public update(state: SimulationState, waterElapsed: number): void {
     this.controls.update();
 
     this.moonPos.set(...lunarOrbitPosition(state.phase));
@@ -661,7 +661,7 @@ export class EarthMoonScene {
 
     this.starMat.uniforms.uTime.value = state.elapsed;
 
-    this.tidalFluidMat.uniforms.uTime.value = state.elapsed;
+    this.tidalFluidMat.uniforms.uTime.value = waterElapsed;
     this.tidalFluidMat.uniforms.uMoonDir.value.copy(this.moonDir);
 
     for (const m of this.arrowMats) m.uniforms.uTime.value = state.elapsed;
