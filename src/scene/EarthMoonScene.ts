@@ -6,15 +6,13 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { createEarthTextures, createMoonTextures } from '../textures';
 import { Lang, TRANSLATIONS } from '../i18n';
-import { MEAN_DISTANCE_KM, ORBIT_ECCENTRICITY, SimulationState } from '../types';
+import { LUNAR_TIDE, SOLAR_TIDE, SUN_DIRECTION, ORBIT_RADIUS, lunarOrbitPosition, SimulationState } from '../types';
 
 const EARTH_RADIUS = 2.08;
 const MOON_RADIUS = 0.58;
-const ORBIT_SEMI_MAJOR = 5.45;
-const ORBIT_SEMI_MINOR = ORBIT_SEMI_MAJOR * Math.sqrt(1 - ORBIT_ECCENTRICITY * ORBIT_ECCENTRICITY);
 
 interface CalloutDef {
-  id: string;
+  id: keyof typeof TRANSLATIONS.zh.callouts;
   el: HTMLDivElement;
   worldPos: THREE.Vector3;
 }
@@ -105,7 +103,7 @@ const TIDAL_FLUID_VERT = /* glsl */ `
 
     float lunarP2 = 0.5 * (3.0 * cosM * cosM - 1.0);
     float solarP2 = 0.5 * (3.0 * cosS * cosS - 1.0);
-    float pot = lunarP2 * 0.255 + solarP2 * 0.11;
+    float pot = lunarP2 * ${LUNAR_TIDE} + solarP2 * ${SOLAR_TIDE};
 
     vec3 warp = vec3(
       fbm(dir * 2.6 + vec3(uTime * 0.32, 0.0, -uTime * 0.24)),
@@ -124,13 +122,13 @@ const TIDAL_FLUID_VERT = /* glsl */ `
     vec3 sDir = normalize(uSunDir);
     float cosM = dot(dir, mDir);
     float cosS = dot(dir, sDir);
-    float pot = 0.5 * (3.0 * cosM * cosM - 1.0) * 0.255
-              + 0.5 * (3.0 * cosS * cosS - 1.0) * 0.11;
+    float pot = 0.5 * (3.0 * cosM * cosM - 1.0) * ${LUNAR_TIDE}
+              + 0.5 * (3.0 * cosS * cosS - 1.0) * ${SOLAR_TIDE};
 
     float r = evalTidalRadius(dir);
     // The large, illustrative bulges use the original displacement. Their
     // analytic normal is stable; fine ripples are shading, not another shell.
-    vec3 grad = step(-0.075, pot) * (0.765 * cosM * mDir + 0.33 * cosS * sDir);
+    vec3 grad = step(-0.075, pot) * ((3.0 * ${LUNAR_TIDE}) * cosM * mDir + (3.0 * ${SOLAR_TIDE}) * cosS * sDir);
     grad -= dir * dot(dir, grad);
     vec3 waveNormal = normalize(dir - grad / r);
     vLocalDir = dir;
@@ -249,28 +247,6 @@ const ENERGY_ARROW_FRAG = /* glsl */ `
   }
 `;
 
-const FLUX_RIBBON_VERT = /* glsl */ `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const FLUX_RIBBON_FRAG = /* glsl */ `
-  uniform float uTime;
-  uniform vec3 uColorA;
-  uniform vec3 uColorB;
-  varying vec2 vUv;
-  void main() {
-    float flow = sin(vUv.x * 24.0 - uTime * 4.2) * 0.5 + 0.5;
-    float edgeFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
-    vec3 col = mix(uColorA, uColorB, vUv.x);
-    float alpha = edgeFade * (0.05 + 0.24 * pow(flow, 2.2));
-    gl_FragColor = vec4(col * 1.25, alpha);
-  }
-`;
-
 // Orbit is an illustrative guide. Do not draw its near edge across the
 // geographical disk, even when the guide is in front of the Earth in depth.
 const ORBIT_VERT = /* glsl */ `
@@ -349,18 +325,18 @@ export class EarthMoonScene {
   private arrowMats: THREE.ShaderMaterial[] = [];
   private earthToMoonArrow: THREE.Group;
   private moonToEarthArrow: THREE.Group;
-  private antipodalArrow: THREE.Group;
-
-  private fluxGroup: THREE.Group;
-  private fluxMat: THREE.ShaderMaterial;
-
-  private solarTideDir = new THREE.Vector3(-1, 0, 0);
-  private keyLightDir = new THREE.Vector3(-0.76, 0.32, 0.62).normalize();
+  private readonly sunDir = new THREE.Vector3(...SUN_DIRECTION);
+  private readonly sunlightOrigin = new THREE.Vector3();
+  private readonly resizeObserver: ResizeObserver;
+  private isOverview = true;
   private moonPos = new THREE.Vector3();
   private moonDir = new THREE.Vector3(1, 0, 0);
 
   private callouts: CalloutDef[] = [];
-  private readonly defaultCamPos = new THREE.Vector3(0, 10.0, 16.8);
+  // Look down from the opposite side of the orbital tilt. Both quadratures
+  // project cleanly away from the terrestrial disk in this teaching view.
+  private readonly overviewDirection = new THREE.Vector3(0, 0.59, -0.81).normalize();
+  private readonly labelProjection = new THREE.Vector3();
 
   constructor(container: HTMLElement, calloutLayer: HTMLElement) {
     this.container = container;
@@ -384,7 +360,7 @@ export class EarthMoonScene {
       0.1,
       260
     );
-    this.camera.position.copy(this.defaultCamPos);
+    this.camera.position.copy(this.overviewDirection).multiplyScalar(18);
 
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
@@ -401,20 +377,17 @@ export class EarthMoonScene {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
     this.controls.minDistance = 6.0;
-    this.controls.maxDistance = 24;
+    this.controls.maxDistance = 64;
     this.controls.target.set(0, 0, 0);
+    this.controls.addEventListener('start', () => { this.isOverview = false; });
 
-    // Balanced studio + orbital lighting so continents are vivid and 3D relief pops
-    const ambient = new THREE.AmbientLight('#9ab2cc', 0.43);
+    // One physical key direction for the Moon, Earth, atmosphere and solar tide.
+    const ambient = new THREE.AmbientLight('#9ab2cc', 0.53);
     this.scene.add(ambient);
 
     const sunLight = new THREE.DirectionalLight('#fff5e6', 2.55);
-    sunLight.position.copy(this.keyLightDir).multiplyScalar(32);
+    sunLight.position.copy(this.sunDir).multiplyScalar(32);
     this.scene.add(sunLight);
-
-    const rimFill = new THREE.DirectionalLight('#6c97db', 0.48);
-    rimFill.position.set(14, 6, -8);
-    this.scene.add(rimFill);
 
     // Low-luminance celestial background, separate from the scene lights.
     const nebulaMat = new THREE.ShaderMaterial({
@@ -491,7 +464,7 @@ export class EarthMoonScene {
     const atmoMat = new THREE.ShaderMaterial({
       vertexShader: ATMOSPHERE_VERT,
       fragmentShader: ATMOSPHERE_FRAG,
-      uniforms: { uKeyLightDir: { value: this.keyLightDir } },
+      uniforms: { uKeyLightDir: { value: this.sunDir } },
       transparent: true,
       blending: THREE.AdditiveBlending,
       side: THREE.BackSide,
@@ -509,8 +482,8 @@ export class EarthMoonScene {
       uniforms: {
         uTime: { value: 0 },
         uMoonDir: { value: new THREE.Vector3(1, 0, 0) },
-        uSunDir: { value: this.solarTideDir.clone() },
-        uKeyLightDir: { value: this.keyLightDir.clone() },
+        uSunDir: { value: this.sunDir.clone() },
+        uKeyLightDir: { value: this.sunDir.clone() },
       },
       transparent: true,
       blending: THREE.NormalBlending,
@@ -541,30 +514,17 @@ export class EarthMoonScene {
     this.moonMesh = new THREE.Mesh(moonGeo, moonMat);
     this.scene.add(this.moonMesh);
 
-    this.earthToMoonArrow = this.createEnergyForceArrow('#f062ff', 1.25);
-    this.moonToEarthArrow = this.createEnergyForceArrow('#34ebff', 1.25);
-    this.antipodalArrow = this.createEnergyForceArrow('#f062ff', 0.95);
-    this.scene.add(this.earthToMoonArrow, this.moonToEarthArrow, this.antipodalArrow);
-
-    this.fluxMat = new THREE.ShaderMaterial({
-      vertexShader: FLUX_RIBBON_VERT,
-      fragmentShader: FLUX_RIBBON_FRAG,
-      uniforms: {
-        uTime: { value: 0 },
-        uColorA: { value: new THREE.Color('#38e8ff') },
-        uColorB: { value: new THREE.Color('#e85dff') },
-      },
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.fluxGroup = new THREE.Group();
-    this.scene.add(this.fluxGroup);
-    this.buildFluxRibbons();
+    this.earthToMoonArrow = this.createEnergyForceArrow('#df9df0', 0.63);
+    this.moonToEarthArrow = this.createEnergyForceArrow('#df9df0', 0.63);
+    this.scene.add(this.earthToMoonArrow, this.moonToEarthArrow);
+    this.sunlightOrigin.copy(this.sunDir).multiplyScalar(4.8).setY(2.05);
+    this.scene.add(new THREE.ArrowHelper(this.sunDir.clone().negate(), this.sunlightOrigin,
+      1.32, '#ffbb70', 0.23, 0.16));
 
     this.initCallouts();
-    window.addEventListener('resize', this.handleResize);
+    this.resizeObserver = new ResizeObserver(this.handleResize);
+    this.resizeObserver.observe(container);
+    this.resetCamera();
   }
 
   private buildStarfield(): THREE.ShaderMaterial {
@@ -670,8 +630,7 @@ export class EarthMoonScene {
     const segments = 180;
     const pts: THREE.Vector3[] = [];
     for (let i = 0; i <= segments; i++) {
-      const a = (i / segments) * Math.PI * 2;
-      pts.push(this.getOrbitPoint(a));
+      pts.push(new THREE.Vector3(...lunarOrbitPosition(i / segments)));
     }
 
     const orbitGeo = new THREE.BufferGeometry().setFromPoints(pts);
@@ -682,25 +641,6 @@ export class EarthMoonScene {
       depthWrite: false,
     });
     this.scene.add(new THREE.LineLoop(orbitGeo, orbitMat));
-  }
-
-  private buildFluxRibbons(): void {
-    const offsets = [
-      new THREE.Vector3(0, 0.45, 0),
-      new THREE.Vector3(0, -0.45, 0),
-      new THREE.Vector3(0, 0.16, 0.35),
-      new THREE.Vector3(0, -0.16, -0.35),
-    ];
-
-    for (const off of offsets) {
-      const curve = new THREE.QuadraticBezierCurve3(
-        new THREE.Vector3(EARTH_RADIUS * 1.1, 0, 0),
-        new THREE.Vector3((EARTH_RADIUS + ORBIT_SEMI_MAJOR) * 0.5, off.y, off.z),
-        new THREE.Vector3(ORBIT_SEMI_MAJOR - MOON_RADIUS * 1.15, 0, 0)
-      );
-      const geo = new THREE.TubeGeometry(curve, 40, 0.009, 5, false);
-      this.fluxGroup.add(new THREE.Mesh(geo, this.fluxMat));
-    }
   }
 
   private createEnergyForceArrow(hexColor: string, length: number): THREE.Group {
@@ -732,65 +672,39 @@ export class EarthMoonScene {
     return group;
   }
 
-  private getOrbitPoint(angle: number): THREE.Vector3 {
-    const x = Math.cos(angle) * ORBIT_SEMI_MAJOR;
-    const z = Math.sin(angle) * ORBIT_SEMI_MINOR;
-    const tilt = THREE.MathUtils.degToRad(26);
-    const y = Math.sin(angle) * ORBIT_SEMI_MINOR * Math.sin(tilt) * 0.65;
-    return new THREE.Vector3(x, y, z * Math.cos(tilt));
-  }
-
   private initCallouts(): void {
-    const defs: Array<{ id: string; html: string; cls: string }> = [
-      { id: 'orbit', html: "MOON'S ORBIT (27.3 DAYS)", cls: 'callout subtle' },
-      { id: 'axial', html: "EARTH'S AXIAL ROTATION<br/>(24 HR)", cls: 'callout' },
-      { id: 'lunar-bulge', html: 'LUNAR TIDAL<br/>BULGE', cls: 'callout cyan' },
-      { id: 'solar-bulge', html: 'SOLAR TIDAL BULGE<br/>(INDIRECT)', cls: 'callout cyan' },
-      { id: 'pull-em', html: 'GRAVITATIONAL PULL<br/>FROM EARTH ON MOON', cls: 'callout magenta' },
-      { id: 'pull-me', html: 'GRAVITATIONAL PULL<br/>FROM MOON ON EARTH', cls: 'callout cyan' },
-      { id: 'distance', html: `AVERAGE DISTANCE: ${MEAN_DISTANCE_KM.toLocaleString()} KM`, cls: 'callout subtle' },
-      { id: 'formula', html: 'F = G M m / r²', cls: 'callout callout-formula' },
-    ];
-
-    for (const d of defs) {
+    for (const id of ['moon', 'sun', 'nearBulge', 'farBulge'] as const) {
       const el = document.createElement('div');
-      el.className = d.cls;
-      el.innerHTML = d.html;
+      el.className = `callout callout-${id}`;
       this.calloutLayer.appendChild(el);
-      this.callouts.push({ id: d.id, el, worldPos: new THREE.Vector3() });
+      this.callouts.push({ id, el, worldPos: new THREE.Vector3() });
     }
   }
-
 
   public setLang(lang: Lang): void {
-    const c = TRANSLATIONS[lang].callouts;
-    const map: Record<string, string> = {
-      orbit: c.orbit,
-      axial: c.axial,
-      'lunar-bulge': c.lunarBulge,
-      'solar-bulge': c.solarBulge,
-      'pull-em': c.pullEM,
-      'pull-me': c.pullME,
-      distance: c.distance,
-    };
-    for (const item of this.callouts) {
-      if (map[item.id]) {
-        item.el.innerHTML = map[item.id];
-      }
-    }
+    for (const item of this.callouts) item.el.textContent = TRANSLATIONS[lang].callouts[item.id];
   }
 
   public resetCamera(): void {
-    this.camera.position.copy(this.defaultCamPos);
+    const w = Math.max(this.container.clientWidth, 1);
+    const h = Math.max(this.container.clientHeight, 1);
+    const focal = h * 0.5 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5));
+    const usableHalfWidth = Math.max(1,w * 0.5 - 21);
+    const distance = Math.max(15.6, focal * (ORBIT_RADIUS + MOON_RADIUS) / usableHalfWidth + 2.3);
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update(); // Drain pending inertial orbit before applying overview.
     this.controls.target.set(0, 0, 0);
+    this.camera.position.copy(this.overviewDirection).multiplyScalar(distance);
     this.controls.update();
+    this.controls.enableDamping = damping;
+    this.isOverview = true;
   }
 
   public update(state: SimulationState): void {
     this.controls.update();
 
-    const orbitAngle = (state.phase - 0.5) * Math.PI * 2;
-    this.moonPos.copy(this.getOrbitPoint(orbitAngle));
+    this.moonPos.set(...lunarOrbitPosition(state.phase));
     this.moonDir.copy(this.moonPos).normalize();
 
     this.earthMesh.rotation.y = state.earthRotation;
@@ -804,18 +718,7 @@ export class EarthMoonScene {
     this.tidalFluidMat.uniforms.uTime.value = state.elapsed;
     this.tidalFluidMat.uniforms.uMoonDir.value.copy(this.moonDir);
 
-    this.fluxMat.uniforms.uTime.value = state.elapsed;
-    for (const m of this.arrowMats) {
-      m.uniforms.uTime.value = state.elapsed;
-    }
-
-    const fluxQuat = new THREE.Quaternion().setFromUnitVectors(
-      new THREE.Vector3(1, 0, 0),
-      this.moonDir
-    );
-    this.fluxGroup.quaternion.copy(fluxQuat);
-    const distScale = this.moonPos.length() / ORBIT_SEMI_MAJOR;
-    this.fluxGroup.scale.set(distScale, 1, 1);
+    for (const m of this.arrowMats) m.uniforms.uTime.value = state.elapsed;
 
     const posAttr = this.tidalParticles.geometry.getAttribute('position') as THREE.BufferAttribute;
     const energyAttr = this.tidalParticles.geometry.getAttribute('aEnergy') as THREE.BufferAttribute;
@@ -837,8 +740,8 @@ export class EarthMoonScene {
       const dz = bx * sa + bz * ca;
 
       const cosM = dx * this.moonDir.x + dy * this.moonDir.y + dz * this.moonDir.z;
-      const cosS = dx * this.solarTideDir.x + dy * this.solarTideDir.y + dz * this.solarTideDir.z;
-      const p2 = 0.5 * (3 * cosM * cosM - 1) * 0.255 + 0.5 * (3 * cosS * cosS - 1) * 0.11;
+      const cosS = dx * this.sunDir.x + dy * this.sunDir.y + dz * this.sunDir.z;
+      const p2 = 0.5 * (3 * cosM * cosM - 1) * LUNAR_TIDE + 0.5 * (3 * cosS * cosS - 1) * SOLAR_TIDE;
       const r = EARTH_RADIUS * 1.135 * (1 + Math.max(-0.07, p2));
 
       arr[ix] = dx * r;
@@ -849,33 +752,13 @@ export class EarthMoonScene {
     posAttr.needsUpdate = true;
     energyAttr.needsUpdate = true;
 
-    const pulse = 1 + Math.sin(state.elapsed * 3.2) * 0.07;
-    const quatTowardMoon = fluxQuat;
-    const quatTowardEarth = new THREE.Quaternion().setFromUnitVectors(
-      new THREE.Vector3(1, 0, 0),
-      this.moonDir.clone().negate()
-    );
-    const perp = new THREE.Vector3(-this.moonDir.z, 0.35, this.moonDir.x).normalize();
-
-    this.earthToMoonArrow.position
-      .copy(this.moonDir)
-      .multiplyScalar(EARTH_RADIUS + 1.92)
-      .addScaledVector(perp, 0.46);
-    this.earthToMoonArrow.quaternion.copy(quatTowardEarth);
-    this.earthToMoonArrow.scale.setScalar(pulse);
-
-    this.moonToEarthArrow.position
-      .copy(this.moonDir)
-      .multiplyScalar(EARTH_RADIUS + 0.78)
-      .addScaledVector(perp, -0.2);
-    this.moonToEarthArrow.quaternion.copy(quatTowardMoon);
-    this.moonToEarthArrow.scale.setScalar(pulse);
-
-    this.antipodalArrow.position
-      .copy(this.moonDir)
-      .multiplyScalar(-(EARTH_RADIUS + 0.78));
-    this.antipodalArrow.quaternion.copy(quatTowardEarth);
-    this.antipodalArrow.scale.setScalar(pulse);
+    const axis = new THREE.Vector3(1, 0, 0);
+    const perp = new THREE.Vector3(-this.moonDir.z, 0, this.moonDir.x).normalize();
+    // Gravitational action–reaction: same length and color, opposed directions.
+    this.earthToMoonArrow.position.copy(this.moonDir).multiplyScalar(EARTH_RADIUS + 0.20).addScaledVector(perp, 0.24);
+    this.earthToMoonArrow.quaternion.setFromUnitVectors(axis, this.moonDir);
+    this.moonToEarthArrow.position.copy(this.moonPos).addScaledVector(this.moonDir, -MOON_RADIUS - 0.10).addScaledVector(perp, -0.24);
+    this.moonToEarthArrow.quaternion.setFromUnitVectors(axis, this.moonDir.clone().negate());
 
     this.updateCallouts(state.showLabels);
     this.composer.render();
@@ -888,32 +771,35 @@ export class EarthMoonScene {
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
 
-    const midEM = this.moonPos.clone().multiplyScalar(0.56);
-    const positions: Record<string, THREE.Vector3> = {
-      orbit: new THREE.Vector3(-0.3, 4.05, 0),
-      axial: new THREE.Vector3(-0.2, EARTH_RADIUS + 0.98, 0),
-      'lunar-bulge': this.moonDir.clone().multiplyScalar(EARTH_RADIUS + 1.08).add(new THREE.Vector3(0, -0.97, 0)),
-      'solar-bulge': this.moonDir.clone().multiplyScalar(-(EARTH_RADIUS + 1.28)).add(new THREE.Vector3(0, -0.88, 0)),
-      'pull-em': midEM.clone().add(new THREE.Vector3(0, 1.18, 0)),
-      'pull-me': midEM.clone().add(new THREE.Vector3(0, -1.56, 0)),
-      distance: new THREE.Vector3(1.15, -3.55, 0),
-      formula: new THREE.Vector3(3.15, -3.85, 0),
-    };
+    const placed: Array<{ x: number; y: number }> = [];
+    for (const item of this.callouts) {
+      const { id, el, worldPos } = item;
+      if (id === 'moon') worldPos.copy(this.moonPos);
+      else if (id === 'sun') worldPos.copy(this.sunlightOrigin).addScaledVector(this.sunDir, -0.50);
+      else worldPos.copy(this.moonDir).multiplyScalar(id === 'nearBulge' ? 2.94 : -2.94);
 
-    const proj = new THREE.Vector3();
-    for (const c of this.callouts) {
-      const target = positions[c.id];
-      if (!target) continue;
-      proj.copy(target).project(this.camera);
-      if (proj.z > 1) {
-        c.el.style.opacity = '0';
+      const proj = this.labelProjection.copy(worldPos).project(this.camera);
+      if (proj.z > 1 || Math.abs(proj.x) > 1 || Math.abs(proj.y) > 1 || (w < 460 && id.endsWith('Bulge'))) {
+        el.style.visibility = 'hidden';
         continue;
       }
-      const x = (proj.x * 0.5 + 0.5) * w;
-      const y = (-proj.y * 0.5 + 0.5) * h;
-      c.el.style.left = `${x.toFixed(1)}px`;
-      c.el.style.top = `${y.toFixed(1)}px`;
-      c.el.style.opacity = '1';
+      const x = THREE.MathUtils.clamp((proj.x * .5 + .5) * w, 66, w - 66);
+      const baseY = (-proj.y * .5 + .5) * h;
+      const moonLabelGap = MOON_RADIUS * h * 0.5 / (
+        this.camera.position.distanceTo(this.moonPos) * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
+      ) + 13;
+      const offsets = id === 'moon' ? [-moonLabelGap, moonLabelGap]
+        : id === 'sun' ? [-18, 18] : [23, -23, 44, -44];
+      const y = offsets.map(offset => baseY + offset)
+        .find(y => y >= 16 && y < h - 32 && placed.every(p => Math.abs(x - p.x) > 117 || Math.abs(y - p.y) > 25));
+      if (y === undefined) {
+        el.style.visibility = 'hidden';
+        continue;
+      }
+      placed.push({ x, y });
+      el.style.left = `${x.toFixed(1)}px`;
+      el.style.top = `${y.toFixed(1)}px`;
+      el.style.visibility = 'visible';
     }
   }
 
@@ -925,10 +811,11 @@ export class EarthMoonScene {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
+    if (this.isOverview) this.resetCamera();
   };
 
   public dispose(): void {
-    window.removeEventListener('resize', this.handleResize);
+    this.resizeObserver.disconnect();
     this.renderer.dispose();
   }
 }

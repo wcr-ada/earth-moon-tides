@@ -1,4 +1,5 @@
 :root {
+  --hud-width: clamp(228px, 20vw, 304px);
   --bg-space: #030712;
   --panel-bg: rgba(9, 17, 32, 0.88);
   --panel-border: rgba(127, 171, 213, 0.24);
@@ -28,19 +29,53 @@ body,
   user-select: none;
 }
 
-#scene-container {
+.scene-stage {
   position: fixed;
-  inset: 0;
-  z-index: 1;
+  inset: 14px calc(var(--hud-width) + 22px) 62px;
+  border: 1px solid rgba(127, 171, 213, .15);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #030714;
 }
-
-#callout-layer {
-  position: fixed;
+#scene-container, #callout-layer {
+  position: absolute;
   inset: 0;
-  z-index: 4;
+}
+#scene-container canvas {
+  display: block;
+  touch-action: pan-y;
+}
+#callout-layer {
   pointer-events: none;
   overflow: hidden;
 }
+#scene-title, .model-note {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  z-index: 2;
+  text-align: center;
+  pointer-events: none;
+}
+#scene-title {
+  top: 12px;
+  font-size: clamp(13px, 1.15vw, 18px);
+  letter-spacing: .15em;
+  color: #d8e8fa;
+}
+.model-note {
+  bottom: 8px;
+  color: #9bb6d1;
+  font-size: 11px;
+  line-height: 1.35;
+  text-wrap: balance;
+  text-shadow: 0 1px 3px #02040a;
+}
+
+.scene-legend { display: flex; justify-content: center; gap: 13px; margin-bottom: 4px; }
+.scene-legend span::before { content: '→'; margin-right: 4px; font-weight: 800; }
+.light-key { color: #ffcb91; }
+.gravity-key { color: #df9df0; }
 
 .callout {
   position: absolute;
@@ -57,37 +92,22 @@ body,
   transition: opacity 0.2s ease;
 }
 
-.callout.magenta {
-  color: #f3a6ff;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95), 0 0 12px rgba(230, 96, 255, 0.5);
+.callout {
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(4, 10, 21, 0.86);
+  border: 1px solid rgba(130, 170, 213, 0.30);
+  letter-spacing: 0.025em;
 }
-
-.callout.cyan {
-  color: #82ecff;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95), 0 0 12px rgba(56, 226, 255, 0.5);
-}
-
-.callout.subtle {
-  font-size: 10.5px;
-  color: #d0e4fa;
-  font-weight: 500;
-}
-
-.callout-formula {
-  font-family: 'Georgia', 'Times New Roman', serif;
-  font-style: italic;
-  font-size: 13px;
-  letter-spacing: 0.02em;
-  text-transform: none;
-  color: #d9ecff;
-}
+.callout-sun { color: #ffd59e; }
+.callout-nearBulge, .callout-farBulge { color: #9ae7f3; }
 
 /* HUD Columns */
 .hud-column {
   position: fixed;
   top: 14px;
   bottom: 58px;
-  width: clamp(228px, 20vw, 304px);
+  width: var(--hud-width);
   z-index: 6;
   display: flex;
   flex-direction: column;
@@ -179,20 +199,6 @@ body,
   flex: 1 1 auto;
   min-height: 0;
   display: block;
-}
-
-.telemetry-strip {
-  display: flex;
-  justify-content: space-between;
-  font-size: 10px;
-  color: var(--text-muted);
-  border-top: 1px solid rgba(88, 175, 245, 0.16);
-  padding-top: 4px;
-}
-
-.telemetry-strip strong {
-  color: var(--cyan);
-  font-weight: 600;
 }
 
 /* Lunar Phase Grid */
@@ -393,14 +399,40 @@ body,
   background: rgba(110, 185, 255, 0.25);
 }
 
-@media (max-width: 1080px) {
-  .hud-column {
-    width: clamp(190px, 22vw, 232px);
+@media (max-width: 1150px) {
+  :root { --hud-width: clamp(190px, 21vw, 232px); }
+}
+@media (max-width: 860px), (max-height: 640px) {
+  html, body, #app { height: auto; min-height: 100%; overflow: visible; }
+  #app { display: flex; flex-direction: column; gap: 10px; padding: 8px; }
+  .scene-stage {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: clamp(300px, 55svh, 500px);
   }
+  #scene-container canvas { touch-action: none; }
   .control-bar {
+    position: relative;
+    inset: auto;
+    transform: none;
     flex-wrap: wrap;
-    border-radius: 12px;
-    max-width: 95vw;
     justify-content: center;
+    padding: 8px;
+    gap: 6px;
+    border-radius: 10px;
   }
+  .control-bar .divider { display: none; }
+  .ctrl-btn { min-height: 36px; padding-inline: 9px; }
+  .speed-control { min-height: 34px; white-space: nowrap; }
+  .hud-column { position: relative; inset: auto; width: 100%; }
+  .hud-right { order: 1; }
+  .hud-left { order: 2; }
+  .hud-panel { flex: none; }
+  .panel-body canvas { width: 100%; height: auto; }
+  .phase-card canvas { width: 32px; height: 32px; }
+  .phase-card { min-height: 58px; }
+  .panel-subtitle { font-size: 11px; }
+  .interior-stage { height: 190px; }
+  .legend-meta { font-size: 10px; }
 }

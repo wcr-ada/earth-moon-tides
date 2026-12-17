@@ -1,6 +1,10 @@
 import { Lang, TRANSLATIONS } from '../i18n';
 import {
+  equilibriumIndex,
   getActivePhaseIndex,
+  lunarIlluminatedFraction,
+  LUNAR_TIDE,
+  SOLAR_TIDE,
   LUNAR_PHASES,
   SimulationState,
   SYNODIC_MONTH_DAYS,
@@ -54,8 +58,6 @@ export class HudPanels {
   private springNeapCanvas: HTMLCanvasElement;
   private tidalFormationCanvas: HTMLCanvasElement;
 
-  private forceEl: HTMLElement;
-  private velocityEl: HTMLElement;
   private synodicDayEl: HTMLElement;
   private phaseCards: HTMLButtonElement[] = [];
   private phaseLabels: HTMLDivElement[] = [];
@@ -68,8 +70,6 @@ export class HudPanels {
     this.springNeapCanvas = document.getElementById('canvas-spring-neap') as HTMLCanvasElement;
     this.tidalFormationCanvas = document.getElementById('canvas-tidal-formation') as HTMLCanvasElement;
 
-    this.forceEl = document.getElementById('val-force')!;
-    this.velocityEl = document.getElementById('val-velocity')!;
     this.synodicDayEl = document.getElementById('val-synodic-day')!;
 
     this.buildLunarPhaseGrid(onSelectPhase);
@@ -98,6 +98,9 @@ export class HudPanels {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'phase-card';
+      btn.dataset.phase = String(def.phaseCenter);
+      btn.setAttribute('aria-pressed', 'false');
+      const fraction = Math.round(lunarIlluminatedFraction(def.phaseCenter) * 100);
 
       const c = document.createElement('canvas');
       c.width = 60;
@@ -110,6 +113,8 @@ export class HudPanels {
       lbl.className = 'phase-label';
       lbl.innerHTML = `${p.name}<div class="phase-sublabel">${p.sublabel}</div>`;
 
+      c.setAttribute('aria-hidden', 'true');
+      btn.dataset.illuminatedPercent = String(fraction);
       btn.appendChild(c);
       btn.appendChild(lbl);
       btn.addEventListener('click', () => onSelectPhase(def.phaseCenter));
@@ -122,20 +127,22 @@ export class HudPanels {
 
   public update(state: SimulationState): void {
     const t = TRANSLATIONS[this.lang];
-    this.forceEl.textContent = `${state.forceE20N.toFixed(2)}×10²⁰ N`;
-    this.velocityEl.textContent = `${state.velocityKmS.toFixed(3)} km/s`;
 
     const day = (((state.phase % 1) + 1) % 1) * SYNODIC_MONTH_DAYS;
     this.synodicDayEl.textContent = t.dayLabel(day.toFixed(1));
 
     const activeIdx = getActivePhaseIndex(state.phase);
     this.phaseCards.forEach((el, idx) => {
-      el.classList.toggle('active', idx === activeIdx);
+      const active = idx === activeIdx;
+      el.classList.toggle('active', active);
+      if (active !== (el.getAttribute('aria-pressed') === 'true')) {
+        el.setAttribute('aria-pressed', String(active));
+      }
     });
 
-    this.drawOrbitalVectors(state);
+    this.drawOrbitalVectors();
     this.drawTidalCycleChart(state);
-    this.drawSpringNeapChart(state);
+    this.drawSpringNeapChart();
     this.drawTidalFormation(state);
   }
 
@@ -148,7 +155,7 @@ export class HudPanels {
     return { ctx, w, h };
   }
 
-  private drawOrbitalVectors(state: SimulationState): void {
+  private drawOrbitalVectors(): void {
     const { ctx, w, h } = this.beginHiDpi(this.orbitalCanvas);
     const t = TRANSLATIONS[this.lang];
 
@@ -191,207 +198,108 @@ export class HudPanels {
     ctx.arc(mx, my, 12, 0, Math.PI * 2);
     ctx.fill();
 
-    const pulse = 1 + Math.sin(state.elapsed * 3) * 0.08;
-    this.drawArrow(ctx, ex, ey - 28, ex, ey - 28 - 32 * pulse, '#38e2ff');
-    this.drawArrow(ctx, ex, ey + 28, ex, ey + 28 + 26 * pulse, '#38e2ff');
-    this.drawArrow(ctx, ex + 26, ey - 4, ex + 26 + 44 * pulse, ey - 14, '#e660ff');
-    this.drawArrow(ctx, mx - 14, my + 4, mx - 14 - 42 * pulse, my + 14, '#e660ff');
-
-    ctx.font = '600 10px Inter, -apple-system, sans-serif';
-    ctx.fillStyle = '#9ceeff';
-    ctx.fillText(t.centrifugalL1, 16, 44);
-    ctx.fillText(t.centrifugalL2, 16, 57);
-
-    ctx.fillStyle = '#f3a6ff';
-    ctx.fillText(t.gravitationalL1, 136, 26);
-    ctx.fillText(t.gravitationalL2, 136, 39);
-
-    ctx.fillStyle = '#d8ecff';
+    const dx = (mx - ex) / Math.hypot(mx - ex, my - ey);
+    const dy = (my - ey) / Math.hypot(mx - ex, my - ey);
+    const px = -dy * 6;
+    const py = dx * 6;
+    this.drawArrow(ctx, ex + 28 * dx + px, ey + 28 * dy + py,
+      ex + 63 * dx + px, ey + 63 * dy + py, '#e660ff');
+    this.drawArrow(ctx, mx - 14 * dx - px, my - 14 * dy - py,
+      mx - 49 * dx - px, my - 49 * dy - py, '#e660ff');
+    ctx.font = '600 11px Inter, sans-serif';
+    ctx.fillStyle = '#efa8ff';
+    ctx.textAlign = 'center';
+    ctx.fillText(t.gravityPair, w / 2, 16, w - 8);
+    ctx.fillStyle = '#c9dbea';
     ctx.font = 'italic 12px Georgia, serif';
-    ctx.fillText('F = G·M·m / r²', 194, h - 14);
+    ctx.fillText('F = G·M·m / r²', w / 2, h - 8);
+    ctx.textAlign = 'left';
   }
 
   private drawTidalCycleChart(state: SimulationState): void {
     const { ctx, w, h } = this.beginHiDpi(this.tidalCycleCanvas);
     const t = TRANSLATIONS[this.lang];
+    const x0 = 27, x1 = w - 12, y0 = 28, y1 = h - 25;
+    const toY = (a: number) => y1 - a * (y1 - y0);
+    const toX = (p: number) => x0 + p * (x1 - x0);
+    const normalizer = LUNAR_TIDE + SOLAR_TIDE;
 
-    const padL = 34;
-    const padR = 12;
-    const padT = 14;
-    const padB = 26;
-    const cw = w - padL - padR;
-    const ch = h - padT - padB;
-
-    ctx.strokeStyle = 'rgba(90, 160, 230, 0.18)';
-    ctx.fillStyle = '#89a7c7';
-    ctx.font = '10px Inter, -apple-system, sans-serif';
-    const yTicks = [0, 0.5, 1.0, 1.5, 2.0];
-    for (const val of yTicks) {
-      const y = padT + ch - (val / 2.0) * ch;
-      ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(w - padR, y);
-      ctx.stroke();
-      ctx.fillText(`${val.toFixed(1)}m`, 4, y + 3);
+    ctx.font = '10px Inter, sans-serif';
+    const legends = [[t.combinedComponent, '#54e4ff'], [t.lunarComponent, '#a6a8ff'], [t.solarComponent, '#ffc06b']] as const;
+    legends.forEach(([text, color], i) => {
+      ctx.fillStyle = color;
+      ctx.fillText('— ' + text, x0 + i * (x1 - x0) / 3, 14, (x1 - x0) / 3 - 6);
+    });
+    for (const a of [0, 0.25, 0.5, 0.75, 1]) {
+      const y = toY(a);
+      ctx.strokeStyle = 'rgba(90, 160, 230, 0.18)';
+      ctx.beginPath(); ctx.moveTo(x0,y); ctx.lineTo(x1,y); ctx.stroke();
+      ctx.fillStyle = '#9bb7d1'; ctx.fillText(a.toFixed(2).replace(/0$/, ''), 0, y + 3);
     }
 
-    ctx.beginPath();
-    for (let i = 0; i <= 120; i++) {
-      const u = i / 120;
-      const syzygy = Math.abs(Math.cos(u * Math.PI * 2));
-      const amp = 0.65 + syzygy * 1.15;
-      const x = padL + u * cw;
-      const y = padT + ch - (amp / 2.0) * ch;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+    for (const [a, color] of [[LUNAR_TIDE / normalizer, '#a6a8ff'], [SOLAR_TIDE / normalizer, '#ffc06b']] as const) {
+      ctx.setLineDash([4, 3]); ctx.strokeStyle = color;
+      ctx.beginPath(); ctx.moveTo(x0,toY(a)); ctx.lineTo(x1,toY(a)); ctx.stroke();
     }
-    ctx.strokeStyle = '#38e2ff';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    for (let i = 0; i <= 120; i++) {
-      const u = i / 120;
-      const amp = 0.52 + Math.sin(u * Math.PI * 4) * 0.22;
-      const x = padL + u * cw;
-      const y = padT + ch - (amp / 2.0) * ch;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = '#ffb347';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    const normPhase = ((state.phase % 1) + 1) % 1;
-    const px = padL + normPhase * cw;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(px, padT);
-    ctx.lineTo(px, padT + ch);
-    ctx.stroke();
     ctx.setLineDash([]);
-
-    const curSyzygy = Math.abs(Math.cos(normPhase * Math.PI * 2));
-    const curY = padT + ch - ((0.65 + curSyzygy * 1.15) / 2.0) * ch;
-    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#54e4ff'; ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(px, curY, 4.2, 0, Math.PI * 2);
-    ctx.fill();
+    for (let i = 0; i <= 120; i++) {
+      const p = i / 120;
+      if (i === 0) ctx.moveTo(toX(p), toY(equilibriumIndex(p)));
+      else ctx.lineTo(toX(p), toY(equilibriumIndex(p)));
+    }
+    ctx.stroke();
 
-    ctx.fillStyle = '#89a7c7';
-    ctx.textAlign = 'center';
-    ctx.fillText(t.synodicAxis, padL + cw / 2, h - 6);
-    ctx.textAlign = 'left';
+    const px = toX(state.phase);
+    ctx.strokeStyle = 'rgba(255,255,255,.50)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(px,y0); ctx.lineTo(px,y1); ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(px,toY(equilibriumIndex(state.phase)),3.5,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#9bb7d1'; ctx.textAlign = 'center'; ctx.fillText(t.synodicAxis,w/2,h-5); ctx.textAlign = 'left';
   }
 
-  private drawSpringNeapChart(state: SimulationState): void {
+  private drawSpringNeapChart(): void {
     const { ctx, w, h } = this.beginHiDpi(this.springNeapCanvas);
     const t = TRANSLATIONS[this.lang];
-
-    const padL = 32;
-    const padR = 12;
-    const padT = 26;
-    const padB = 34;
-    const cw = w - padL - padR;
-    const ch = h - padT - padB;
-    const midY = padT + ch / 2;
-
-    ctx.strokeStyle = 'rgba(110, 175, 240, 0.25)';
-    ctx.beginPath();
-    ctx.moveTo(padL, midY);
-    ctx.lineTo(w - padR, midY);
-    ctx.stroke();
-
-    ctx.fillStyle = '#89a7c7';
-    ctx.font = '9.5px Inter, -apple-system, sans-serif';
-    ctx.fillText('+2m', 4, padT + 4);
-    ctx.fillText(' 0m', 4, midY + 3);
-    ctx.fillText('-2m', 4, padT + ch + 3);
-
-    ctx.fillStyle = '#7ceeff';
-    ctx.font = '600 9px Inter, -apple-system, sans-serif';
-    ctx.fillText(t.springAligned, padL + 4, 12);
-    ctx.fillStyle = '#ffc06b';
-    ctx.textAlign = 'right';
-    ctx.fillText(t.neapRightAngle, w - padR, 12);
-    ctx.textAlign = 'left';
-
-    const phaseShift = state.elapsed * 0.9;
-    ctx.beginPath();
-    for (let i = 0; i <= 120; i++) {
-      const u = i / 120;
-      const env = 0.45 + 0.55 * Math.abs(Math.cos(u * Math.PI * 2));
-      const yVal = Math.sin(u * Math.PI * 4 - phaseShift) * env;
-      const x = padL + u * cw;
-      const y = midY - yVal * (ch * 0.45);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+    const x0 = 20, x1 = w - 20, y0 = 28, y1 = h - 16;
+    const midY = (y0 + y1) / 2;
+    ctx.font = '11px Inter, sans-serif';
+    ctx.fillStyle = '#54e4ff'; ctx.fillText('— ' + t.springAligned, x0, 14, (w-35)/2);
+    ctx.fillStyle = '#ffc06b'; ctx.fillText('— ' + t.neapRightAngle, w/2+6, 14, (w-35)/2);
+    ctx.strokeStyle = 'rgba(90, 160, 230, 0.25)';
+    ctx.beginPath(); ctx.moveTo(x0, midY); ctx.lineTo(x1, midY); ctx.stroke();
+    for (const [phase, color] of [[0,'#54e4ff'],[0.25,'#ffc06b']] as const) {
+      ctx.strokeStyle = color; ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i=0; i<=120; i++) {
+        const u=i/120;
+        const x=x0+u*(x1-x0);
+        const y=midY-equilibriumIndex(phase)*Math.cos(u*Math.PI*4)*(y1-y0)*0.47;
+        if(i===0)ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      }
+      ctx.stroke();
     }
-    ctx.strokeStyle = '#38e2ff';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    for (let i = 0; i <= 120; i++) {
-      const u = i / 120;
-      const env = 0.25 + 0.3 * Math.abs(Math.sin(u * Math.PI * 2));
-      const yVal = -Math.sin(u * Math.PI * 4 - phaseShift) * env;
-      const x = padL + u * cw;
-      const y = midY - yVal * (ch * 0.45);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = '#ffb347';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    const phases = [0, 0.25, 0.5, 0.75, 1.0];
-    for (const p of phases) {
-      const mx = padL + p * cw;
-      drawMiniMoon(ctx, mx, h - 18, 7, p);
-    }
-
-    ctx.fillStyle = '#89a7c7';
-    ctx.font = '9px Inter, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(t.monthlyAxis, padL + cw / 2, h - 3);
-    ctx.textAlign = 'left';
+    ctx.fillStyle='#9bb7d1'; ctx.fillText('0°',x0,h-2);
+    ctx.textAlign='right'; ctx.fillText('360°',x1,h-2); ctx.textAlign='left';
   }
 
   private drawTidalFormation(state: SimulationState): void {
-    const { ctx, h } = this.beginHiDpi(this.tidalFormationCanvas);
+    const { ctx, w, h } = this.beginHiDpi(this.tidalFormationCanvas);
     const t = TRANSLATIONS[this.lang];
-
-    const isSpringDominant = state.syzygyFactor >= 0.5;
-
-    this.drawAlignmentDiagram(ctx, 82, 34, true, isSpringDominant);
-    this.drawAlignmentDiagram(ctx, 236, 34, false, !isSpringDominant);
-
-    ctx.font = '700 9.5px Inter, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = isSpringDominant ? '#38e2ff' : '#8ea9c8';
-    ctx.fillText(t.syzygyTitle, 82, 72);
-    ctx.fillStyle = !isSpringDominant ? '#ffb347' : '#8ea9c8';
-    ctx.fillText(t.quadratureTitle, 236, 72);
-
-    this.drawBarGroup(ctx, 18, 80, 128, 66, [
-      { value: 0.7, color: '#38bdf8' },
-      { value: 1.0, color: '#38e2ff' },
-      { value: 0.34, color: '#ffb347' },
-    ]);
-
-    this.drawBarGroup(ctx, 174, 80, 128, 66, [
-      { value: 0.44, color: '#38bdf8' },
-      { value: 0.68, color: '#22a6e0' },
-      { value: 0.32, color: '#ffb347' },
-    ]);
-
-    ctx.fillStyle = '#c8def6';
-    ctx.font = '600 9px Inter, -apple-system, sans-serif';
-    ctx.fillText(t.springRange, 82, h - 6);
-    ctx.fillText(t.neapRange, 236, h - 6);
-    ctx.textAlign = 'left';
+    const spring = equilibriumIndex(state.phase) >= (1 + equilibriumIndex(0.25)) / 2;
+    for (const [aligned, center, title, color] of [
+      [true,w*0.26,t.syzygyTitle,'#54e4ff'],[false,w*0.74,t.quadratureTitle,'#ffc06b']
+    ] as const) {
+      const a = equilibriumIndex(aligned ? 0 : 0.25);
+      this.drawAlignmentDiagram(ctx, center, 34, aligned, spring === aligned);
+      ctx.textAlign='center'; ctx.fillStyle=color; ctx.font='600 10px Inter, sans-serif';
+      ctx.fillText(title,center,75,w*0.44);
+      ctx.fillStyle='rgba(90,160,230,.20)'; ctx.fillRect(center-45,95,90,7);
+      ctx.fillStyle=color; ctx.fillRect(center-45,95,90*a,7);
+      ctx.font='13px Inter, sans-serif'; ctx.fillText(a.toFixed(2),center,h-18);
+      ctx.textAlign='left';
+    }
   }
 
   private drawAlignmentDiagram(
@@ -415,7 +323,7 @@ export class HudPanels {
     ctx.arc(cx, cy, 8, 0, Math.PI * 2);
     ctx.fill();
 
-    const sunX = cx + 44;
+    const sunX = cx - 44;
     const sunGrad = ctx.createRadialGradient(sunX, cy, 2, sunX, cy, 12);
     sunGrad.addColorStop(0, '#fff7cc');
     sunGrad.addColorStop(0.55, '#ffb733');
@@ -425,42 +333,13 @@ export class HudPanels {
     ctx.arc(sunX, cy, 12, 0, Math.PI * 2);
     ctx.fill();
 
-    const moonX = syzygy ? cx - 34 : cx;
+    const moonX = syzygy ? cx + 34 : cx;
     const moonY = syzygy ? cy : cy - 22;
     ctx.fillStyle = '#cfd8e8';
     ctx.beginPath();
     ctx.arc(moonX, moonY, 5, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-  }
-
-  private drawBarGroup(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    bars: Array<{ value: number; color: string }>
-  ): void {
-    ctx.strokeStyle = 'rgba(90, 160, 230, 0.2)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= 3; i++) {
-      const gy = y + (i / 3) * h;
-      ctx.beginPath();
-      ctx.moveTo(x, gy);
-      ctx.lineTo(x + w, gy);
-      ctx.stroke();
-    }
-
-    const barW = 24;
-    const gap = (w - bars.length * barW) / (bars.length + 1);
-    bars.forEach((b, i) => {
-      const bx = x + gap + i * (barW + gap);
-      const bh = b.value * (h - 6);
-      const by = y + h - bh;
-      ctx.fillStyle = b.color;
-      ctx.fillRect(bx, by, barW, bh);
-    });
   }
 
   private drawArrow(

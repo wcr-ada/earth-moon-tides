@@ -7,11 +7,39 @@
   </head>
   <body>
     <div id="app">
-      <!-- Main 3D WebGL Canvas -->
-      <div id="scene-container"></div>
+      <main class="scene-stage" aria-labelledby="scene-title">
+        <div id="scene-container"></div>
+        <div id="callout-layer" aria-hidden="true"></div>
+        <h1 id="scene-title" data-i18n="pageTitle">地月系统 · 平衡潮示意</h1>
+        <div class="model-note">
+          <div class="scene-legend">
+            <span class="light-key" data-i18n="lightLegend">阳光</span>
+            <span class="gravity-key" data-i18n="gravityLegend">相互引力</span>
+          </div>
+          <p data-i18n="modelNote">空间视角 ≠ 地面月相 · 隆起夸张 · 不是潮位预报</p>
+        </div>
+      </main>
 
-      <!-- Projected 3D Callout Labels -->
-      <div id="callout-layer" aria-hidden="true"></div>
+      <!-- Bottom Interactive Control Bar -->
+      <footer class="control-bar">
+        <button id="btn-play" class="ctrl-btn primary" title="Play / Pause (Space)">⏸ 暂停</button>
+        <label class="speed-control">
+          <span data-i18n="speed">倍速</span>
+          <input id="slider-speed" type="range" min="0.1" max="4" step="0.1" value="1" />
+          <span id="val-speed">1.0×</span>
+        </label>
+        <div class="divider"></div>
+        <button class="ctrl-btn preset-btn" data-phase="0" data-i18n="presetNew">新月</button>
+        <button class="ctrl-btn preset-btn" data-phase="0.25" data-i18n="presetFirstQtr">上弦月</button>
+        <button class="ctrl-btn preset-btn" data-phase="0.5" data-i18n="presetFull">满月</button>
+        <button class="ctrl-btn preset-btn" data-phase="0.75" data-i18n="presetLastQtr">下弦月</button>
+        <div class="divider"></div>
+        <button id="btn-labels" class="ctrl-btn active" title="Toggle 3D Labels (L)" data-i18n="labels">标注</button>
+        <button id="btn-audio" class="ctrl-btn" title="Toggle Space Ambient Audio">🔇 音效</button>
+        <button id="btn-reset" class="ctrl-btn" title="Reset Camera (R)" data-i18n="resetView">重置视角</button>
+        <div class="divider"></div>
+        <button id="btn-lang" class="ctrl-btn active" title="Switch Language / 切换中英文">中 / EN</button>
+      </footer>
 
       <!-- Left HUD Column -->
       <aside class="hud-column hud-left">
@@ -21,12 +49,8 @@
             <h2 data-i18n="orbitalHeader">轨道力学</h2>
           </header>
           <div class="panel-body">
-            <div class="panel-subtitle" data-i18n="orbitalSub">轨道受力矢量</div>
+            <div class="panel-subtitle" data-i18n="orbitalSub">圆轨道示意 · 力的方向</div>
             <canvas id="canvas-orbital-vectors" width="640" height="336"></canvas>
-            <div class="telemetry-strip">
-              <span>F<sub>g</sub> <strong id="val-force">1.98×10²⁰ N</strong></span>
-              <span>v<sub>orb</sub> <strong id="val-velocity">1.022 km/s</strong></span>
-            </div>
           </div>
         </section>
 
@@ -36,7 +60,7 @@
             <h2 data-i18n="tidalHeader">潮汐分析</h2>
           </header>
           <div class="panel-body">
-            <div class="panel-subtitle" data-i18n="tidalSub">朔望周期潮汐振幅</div>
+            <div class="panel-subtitle" data-i18n="tidalSub">相对潮汐指数（无量纲）</div>
             <canvas id="canvas-tidal-cycle" width="640" height="316"></canvas>
           </div>
         </section>
@@ -47,7 +71,7 @@
             <h2 data-i18n="springNeapHeader">大潮与小潮</h2>
           </header>
           <div class="panel-body">
-            <div class="panel-subtitle" data-i18n="springNeapSub">周期潮汐振幅变化</div>
+            <div class="panel-subtitle" data-i18n="springNeapSub">同一纬圈上的引潮势比较</div>
             <canvas id="canvas-spring-neap" width="640" height="296"></canvas>
           </div>
         </section>
@@ -62,7 +86,7 @@
           </header>
           <div class="panel-body">
             <div class="panel-subtitle">
-              <span data-i18n="lunarPhasesSub">月相变化周期</span>
+              <span data-i18n="lunarPhasesSub">从地球所见（北半球示意）</span>
               <span id="val-synodic-day" class="accent-pill">第 14.8 天</span>
             </div>
             <div id="lunar-phase-grid" class="phase-grid"></div>
@@ -72,10 +96,10 @@
         <section class="hud-panel" id="panel-tidal-formation">
           <header class="panel-header">
             <span class="panel-icon">❖</span>
-            <h2 data-i18n="formationHeader">潮汐形成振幅</h2>
+            <h2 data-i18n="formationHeader">日地月排列</h2>
           </header>
           <div class="panel-body">
-            <div class="panel-subtitle" data-i18n="formationSub">相对潮汐振幅对比</div>
+            <div class="panel-subtitle" data-i18n="formationSub">相对潮汐指数</div>
             <canvas id="canvas-tidal-formation" width="640" height="336"></canvas>
           </div>
         </section>
@@ -124,26 +148,6 @@
         </section>
       </aside>
 
-      <!-- Bottom Interactive Control Bar -->
-      <footer class="control-bar">
-        <button id="btn-play" class="ctrl-btn primary" title="Play / Pause (Space)">⏸ 暂停</button>
-        <label class="speed-control">
-          <span data-i18n="speed">倍速</span>
-          <input id="slider-speed" type="range" min="0.1" max="4" step="0.1" value="1" />
-          <span id="val-speed">1.0×</span>
-        </label>
-        <div class="divider"></div>
-        <button class="ctrl-btn preset-btn" data-phase="0" data-i18n="presetNew">新月</button>
-        <button class="ctrl-btn preset-btn" data-phase="0.25" data-i18n="presetFirstQtr">上弦月</button>
-        <button class="ctrl-btn preset-btn" data-phase="0.5" data-i18n="presetFull">满月</button>
-        <button class="ctrl-btn preset-btn" data-phase="0.75" data-i18n="presetLastQtr">下弦月</button>
-        <div class="divider"></div>
-        <button id="btn-labels" class="ctrl-btn active" title="Toggle 3D Labels (L)" data-i18n="labels">标注</button>
-        <button id="btn-audio" class="ctrl-btn" title="Toggle Space Ambient Audio">🔇 音效</button>
-        <button id="btn-reset" class="ctrl-btn" title="Reset Camera (R)" data-i18n="resetView">重置视角</button>
-        <div class="divider"></div>
-        <button id="btn-lang" class="ctrl-btn active" title="Switch Language / 切换中英文">中 / EN</button>
-      </footer>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

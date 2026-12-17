@@ -11,16 +11,7 @@ export interface SimulationState {
   speed: number;
   /** Show 3D projected callout labels */
   showLabels: boolean;
-  /** Current distance in km (varies slightly with elliptical orbit: 363,300 - 405,500 km) */
-  distanceKm: number;
-  /** Current gravitational force in 10^20 N */
-  forceE20N: number;
-  /** Current orbital velocity in km/s */
-  velocityKmS: number;
-  /** Syzygy alignment factor [0 = Neap/Quadrature, 1 = Spring/Syzygy] */
-  syzygyFactor: number;
-  /** Current normalized tidal amplitude in meters (open-ocean reference) */
-  tidalAmplitudeM: number;
+
 }
 
 export interface LunarPhaseDef {
@@ -34,7 +25,30 @@ export interface LunarPhaseDef {
 export const SYNODIC_MONTH_DAYS = 29.53;
 export const SIDEREAL_MONTH_DAYS = 27.32;
 export const MEAN_DISTANCE_KM = 384400;
-export const ORBIT_ECCENTRICITY = 0.0549;
+// A circular, fixed-distance orbit isolates the effect of Sun–Earth–Moon alignment.
+export const ORBIT_RADIUS = 5.45;
+export const ORBIT_TILT = Math.PI / 10; // illustrative inclination, not a physical scale
+export const SUN_DIRECTION = [-1, 0, 0] as const; // Earth toward Sun, in scene coordinates
+export const LUNAR_TIDE = 0.255;
+export const SOLAR_TIDE = 0.11;
+
+export function lunarOrbitPosition(phase: number): [number, number, number] {
+  const angle = (phase - 0.5) * Math.PI * 2;
+  const z = Math.sin(angle) * ORBIT_RADIUS;
+  return [Math.cos(angle) * ORBIT_RADIUS, z * Math.sin(ORBIT_TILT), z * Math.cos(ORBIT_TILT)];
+}
+
+export function equilibriumIndex(phase: number): number {
+  // Amplitude of the equatorial second harmonic after superposing both P₂ terms.
+  return Math.hypot(
+    LUNAR_TIDE * Math.cos(phase * Math.PI * 4) + SOLAR_TIDE,
+    LUNAR_TIDE * Math.sin(phase * Math.PI * 4)
+  ) / (LUNAR_TIDE + SOLAR_TIDE);
+}
+
+export function lunarIlluminatedFraction(phase: number): number {
+  return (1 - Math.cos(phase * Math.PI * 2)) * 0.5;
+}
 
 /** Ordered to match the 2x4 panel layout from the reference visual */
 export const LUNAR_PHASES: LunarPhaseDef[] = [
