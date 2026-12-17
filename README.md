@@ -1,4 +1,4 @@
-# threejs-earth-moon-tides
+# earth-moon-tides
 
 Interactive **Three.js** 3D visualization of **Earth–Moon Orbital Mechanics, Fluid Tidal Bulges, and Lunar Phases**, featuring real-time custom GLSL fluid shaders, UnrealBloom post-processing, swirling tidal flow particles, a 3D cutaway Lunar Interior viewport, and live telemetry HUD panels.
 
