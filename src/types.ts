@@ -39,7 +39,7 @@ export function lunarOrbitPosition(phase: number): [number, number, number] {
 }
 
 export function equilibriumIndex(phase: number): number {
-  // Amplitude of the equatorial second harmonic after superposing both P₂ terms.
+  // Amplitude of the second harmonic in the shared Sun–Moon orbital plane after superposing both P₂ terms.
   return Math.hypot(
     LUNAR_TIDE * Math.cos(phase * Math.PI * 4) + SOLAR_TIDE,
     LUNAR_TIDE * Math.sin(phase * Math.PI * 4)

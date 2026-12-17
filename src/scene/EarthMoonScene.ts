@@ -6,9 +6,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { createEarthTextures, createMoonTextures } from '../textures';
 import { Lang, TRANSLATIONS } from '../i18n';
-import { LUNAR_TIDE, SOLAR_TIDE, SUN_DIRECTION, ORBIT_RADIUS, lunarOrbitPosition, SimulationState } from '../types';
+import { SUN_DIRECTION, ORBIT_RADIUS, lunarOrbitPosition, SimulationState } from '../types';
 
-const EARTH_RADIUS = 2.08;
+import { EARTH_RADIUS, WATER_BASE_RADIUS, WATER_SURFACE_BOUND, TIDAL_FIELD_GLSL } from '../tidalSurface';
+
+const TRACER_OFFSET = 0.016;
 const MOON_RADIUS = 0.58;
 
 interface CalloutDef {
@@ -64,78 +66,17 @@ const TIDAL_FLUID_VERT = /* glsl */ `
   varying vec3 vViewDir;
   varying vec3 vLocalDir;
   varying float vBulge;
-
-  float hash(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-  }
-
-  float noise(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(mix(hash(i + vec3(0,0,0)), hash(i + vec3(1,0,0)), f.x),
-          mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-      mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
-          mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y),
-      f.z
-    );
-  }
-
-  float fbm(vec3 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * noise(p);
-      p = p * 2.05 + vec3(0.19, -0.27, 0.23);
-      a *= 0.5;
-    }
-    return v;
-  }
-
-  float evalTidalRadius(vec3 dir) {
-    vec3 mDir = normalize(uMoonDir);
-    vec3 sDir = normalize(uSunDir);
-    float cosM = dot(dir, mDir);
-    float cosS = dot(dir, sDir);
-
-    float lunarP2 = 0.5 * (3.0 * cosM * cosM - 1.0);
-    float solarP2 = 0.5 * (3.0 * cosS * cosS - 1.0);
-    float pot = lunarP2 * ${LUNAR_TIDE} + solarP2 * ${SOLAR_TIDE};
-
-    vec3 warp = vec3(
-      fbm(dir * 2.6 + vec3(uTime * 0.32, 0.0, -uTime * 0.24)),
-      fbm(dir * 2.6 + vec3(-uTime * 0.22, uTime * 0.3, 0.0)),
-      fbm(dir * 2.6 + vec3(0.0, -uTime * 0.26, uTime * 0.34))
-    );
-    float flowWave = (fbm(dir * 3.8 + warp * 1.15 - mDir * uTime * 0.45) - 0.5) * 0.085;
-    float harmonicRipple = sin(cosM * 18.0 - uTime * 2.9) * 0.015;
-
-    return 1.0 + max(-0.075, pot) + flowWave + harmonicRipple;
-  }
+  ${TIDAL_FIELD_GLSL}
 
   void main() {
     vec3 dir = normalize(position);
-    vec3 mDir = normalize(uMoonDir);
-    vec3 sDir = normalize(uSunDir);
-    float cosM = dot(dir, mDir);
-    float cosS = dot(dir, sDir);
-    float pot = 0.5 * (3.0 * cosM * cosM - 1.0) * ${LUNAR_TIDE}
-              + 0.5 * (3.0 * cosS * cosS - 1.0) * ${SOLAR_TIDE};
-
-    float r = evalTidalRadius(dir);
-    // The large, illustrative bulges use the original displacement. Their
-    // analytic normal is stable; fine ripples are shading, not another shell.
-    vec3 grad = step(-0.075, pot) * ((3.0 * ${LUNAR_TIDE}) * cosM * mDir + (3.0 * ${SOLAR_TIDE}) * cosS * sDir);
-    grad -= dir * dot(dir, grad);
-    vec3 waveNormal = normalize(dir - grad / r);
+    TidalSample s = sampleTide(dir, uMoonDir, uSunDir, uTime);
+    // Analytic normal of r(dir)*dir, also continuous across the fused shoulder.
+    vec3 n = normalize(dir - s.gradient / s.radius);
+    vec4 worldPos = modelMatrix * vec4(dir * (${WATER_BASE_RADIUS} * s.radius), 1.0);
     vLocalDir = dir;
-    vBulge = clamp((pot + 0.12) / 0.45, 0.0, 1.0);
-
-    vec4 worldPos = modelMatrix * vec4(dir * (${(EARTH_RADIUS * 1.115).toFixed(3)} * r), 1.0);
-    vNormalWorld = normalize(mat3(modelMatrix) * waveNormal);
+    vBulge = smoothstep(-0.12, 0.34, s.potential);
+    vNormalWorld = normalize(mat3(modelMatrix) * n);
     vViewDir = normalize(cameraPosition - worldPos.xyz);
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
@@ -143,30 +84,47 @@ const TIDAL_FLUID_VERT = /* glsl */ `
 
 const TIDAL_FLUID_FRAG = /* glsl */ `
   uniform float uTime;
-  uniform vec3 uMoonDir;
-  uniform vec3 uKeyLightDir;
+  uniform vec3 uSunDir;
   varying vec3 vNormalWorld;
   varying vec3 vViewDir;
   varying vec3 vLocalDir;
   varying float vBulge;
 
   void main() {
-    vec3 n = normalize(vNormalWorld);
-    vec3 v = normalize(vViewDir);
     vec3 d = normalize(vLocalDir);
-    float mu = max(0.0, dot(n, v));
-    float rim = pow(1.0 - mu, 3.25);
-    float contour = pow(1.0 - mu, 11.0);
-    float lit = smoothstep(-0.35, 0.82, dot(n, normalize(uKeyLightDir)));
-    float flowPhase = abs(dot(d, uMoonDir)) * 33.0 - uTime * 2.0 + sin(d.y * 13.0) * 0.9;
-    float strand = smoothstep(0.84, 0.995, sin(flowPhase)) * vBulge * rim;
-    vec3 water = mix(vec3(0.03, 0.22, 0.35), vec3(0.09, 0.62, 0.78), rim * 0.66 + 0.21 * lit);
-    water += vec3(0.14, 0.40, 0.47) * strand * 0.32;
-    // At normal incidence this annotation is nearly invisible, leaving the
-    // Earth's surface readable. Grazing angles outline the two tidal lobes.
-    float opacity = (0.012 + rim * 0.36 + contour * 0.46 + strand * 0.12)
-                  * mix(0.52, 1.0, vBulge);
-    gl_FragColor = vec4(water, opacity);
+    vec3 macroNormal = normalize(vNormalWorld);
+    vec3 v = normalize(vViewDir);
+    float mu = clamp(dot(macroNormal, v), 0.0, 1.0);
+    float edge = pow(1.0 - mu, 2.8);
+    float fresnel = pow(1.0 - mu, 5.0);
+
+    // These two advecting waves change lighting and translucency, not geometry.
+    // Cartesian phases stay continuous at both poles and across the sphere seam.
+    vec3 k0 = vec3(3.4, 11.2, -5.6);
+    vec3 k1 = vec3(-9.5, 3.7, 7.4);
+    float p0 = dot(d, k0) - uTime * 0.83 + 0.6 * sin(dot(d, vec3(2.6, 1.8, -2.3)));
+    float p1 = dot(d, k1) + uTime * 0.59;
+    vec3 ripple = k0 * (0.0042 * cos(p0)) + k1 * (0.0022 * cos(p1));
+    ripple -= macroNormal * dot(macroNormal, ripple);
+    vec3 n = normalize(macroNormal - ripple);
+    float sunFacing = dot(n, uSunDir);
+    float lit = smoothstep(-0.48, 0.65, sunFacing);
+    vec3 halfVector = uSunDir + v;
+    halfVector *= inversesqrt(max(dot(halfVector, halfVector), 0.001));
+    float gleam = pow(max(dot(n, halfVector), 0.0), 32.0) * smoothstep(0.0, 0.37, sunFacing);
+
+    float pattern = 0.56 * sin(p0) + 0.28 * sin(p1) + 0.16 * sin(p0 + p1);
+    float ribbon = smoothstep(0.02, 0.93, pattern) * smoothstep(0.03, 0.78, edge);
+    vec3 deep = vec3(0.020, 0.13, 0.25);
+    vec3 surface = vec3(0.064, 0.52, 0.63);
+    vec3 color = mix(deep, surface, edge * 0.69 + lit * 0.23);
+    color += vec3(0.07, 0.31, 0.35) * ribbon * (0.25 + 0.43 * lit);
+    color += vec3(0.28, 0.29, 0.23) * gleam * edge * 0.24;
+
+    // A transparent volume impression. Keep central geography visible.
+    float opacity = (0.012 + edge * 0.32 + fresnel * 0.38 + ribbon * 0.20)
+                  * mix(0.61, 1.0, vBulge);
+    gl_FragColor = vec4(color, opacity);
   }
 `;
 
@@ -197,13 +155,27 @@ const ATMOSPHERE_FRAG = /* glsl */ `
 `;
 
 const TIDAL_PARTICLE_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uMoonDir;
+  uniform vec3 uSunDir;
   attribute float aSize;
-  attribute float aEnergy;
+  attribute float aDrift;
   varying float vEnergy;
+  ${TIDAL_FIELD_GLSL}
+
   void main() {
-    vEnergy = aEnergy;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = clamp(aSize * (53.0 / -mvPos.z), 1.0, 4.3);
+    float angle = uTime * aDrift;
+    float c = cos(angle);
+    float s = sin(angle);
+    vec3 dir = normalize(vec3(c * position.x - s * position.z, position.y,
+      s * position.x + c * position.z));
+    TidalSample tide = sampleTide(dir, uMoonDir, uSunDir, uTime);
+    float radius = ${WATER_BASE_RADIUS} * tide.radius + ${TRACER_OFFSET};
+    vec4 world = modelMatrix * vec4(dir * radius, 1.0);
+    vec4 mvPos = viewMatrix * world;
+    float edge = 1.0 - abs(dot(dir, normalize(cameraPosition - world.xyz)));
+    vEnergy = smoothstep(-0.15, 0.35, tide.potential) * (0.30 + 0.70 * edge * edge);
+    gl_PointSize = clamp(aSize * (43.0 / -mvPos.z), 1.0, 3.1);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -214,9 +186,7 @@ const TIDAL_PARTICLE_FRAG = /* glsl */ `
     float d = length(gl_PointCoord - vec2(0.5));
     if (d > 0.5) discard;
     float halo = 1.0 - smoothstep(0.05, 0.5, d);
-    float core = 1.0 - smoothstep(0.02, 0.24, d);
-    vec3 col = mix(vec3(0.18, 0.82, 1.0), vec3(0.85, 0.98, 1.0), core * 0.7 + vEnergy * 0.3);
-    gl_FragColor = vec4(col * 0.52, halo * (0.15 + 0.60 * vEnergy));
+    gl_FragColor = vec4(vec3(0.12, 0.59, 0.69), halo * (0.07 + 0.42 * vEnergy));
   }
 `;
 
@@ -316,9 +286,6 @@ export class EarthMoonScene {
   private earthMesh: THREE.Mesh;
   private cloudsMesh: THREE.Mesh;
   private tidalFluidMat: THREE.ShaderMaterial;
-  private tidalParticles: THREE.Points;
-  private tidalParticleBaseDirs: Float32Array;
-  private tidalParticleSpeeds: Float32Array;
 
   private moonMesh: THREE.Mesh;
 
@@ -476,14 +443,14 @@ export class EarthMoonScene {
 
     // One transparent view of the equilibrium tide, despite exaggerated scale.
     const tidalGeo = new THREE.SphereGeometry(1, 96, 64);
+    tidalGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), WATER_SURFACE_BOUND);
     this.tidalFluidMat = new THREE.ShaderMaterial({
       vertexShader: TIDAL_FLUID_VERT,
       fragmentShader: TIDAL_FLUID_FRAG,
       uniforms: {
         uTime: { value: 0 },
         uMoonDir: { value: new THREE.Vector3(1, 0, 0) },
-        uSunDir: { value: this.sunDir.clone() },
-        uKeyLightDir: { value: this.sunDir.clone() },
+        uSunDir: { value: this.sunDir },
       },
       transparent: true,
       blending: THREE.NormalBlending,
@@ -494,12 +461,9 @@ export class EarthMoonScene {
     tide.renderOrder = 3;
     this.scene.add(tide);
 
-    const { points, baseDirs, speeds } = this.buildTidalParticles(650);
-    this.tidalParticles = points;
-    this.tidalParticleBaseDirs = baseDirs;
-    this.tidalParticleSpeeds = speeds;
-    this.tidalParticles.renderOrder = 4;
-    this.scene.add(this.tidalParticles);
+    const tracers = this.buildTidalParticles(360);
+    tracers.renderOrder = 4;
+    this.scene.add(tracers);
 
     this.buildOrbitRing();
 
@@ -578,52 +542,34 @@ export class EarthMoonScene {
     return mat;
   }
 
-  private buildTidalParticles(count: number): {
-    points: THREE.Points;
-    baseDirs: Float32Array;
-    speeds: Float32Array;
-  } {
+  private buildTidalParticles(count: number): THREE.Points {
     const positions = new Float32Array(count * 3);
-    const baseDirs = new Float32Array(count * 3);
-    const speeds = new Float32Array(count);
     const sizes = new Float32Array(count);
-    const energies = new Float32Array(count);
-
+    const drift = new Float32Array(count);
     for (let i = 0; i < count; i++) {
-      const u = Math.random() * 2 - 1;
+      const y = Math.random() * 2 - 1;
       const theta = Math.random() * Math.PI * 2;
-      const s = Math.sqrt(1 - u * u);
-      const dx = s * Math.cos(theta);
-      const dy = u;
-      const dz = s * Math.sin(theta);
-
-      baseDirs[i * 3] = dx;
-      baseDirs[i * 3 + 1] = dy;
-      baseDirs[i * 3 + 2] = dz;
-      speeds[i] = 0.22 + Math.random() * 0.58;
-      sizes[i] = 0.55 + Math.random() * 1.15;
-      energies[i] = Math.random();
-
-      const r = EARTH_RADIUS * 1.14;
-      positions[i * 3] = dx * r;
-      positions[i * 3 + 1] = dy * r;
-      positions[i * 3 + 2] = dz * r;
+      const ring = Math.sqrt(1 - y * y);
+      positions[i * 3] = ring * Math.cos(theta);
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = ring * Math.sin(theta);
+      sizes[i] = 0.55 + Math.random() * 0.68;
+      drift[i] = 0.05 + Math.random() * 0.09;
     }
-
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    geo.setAttribute('aEnergy', new THREE.BufferAttribute(energies, 1));
-
+    geo.setAttribute('aDrift', new THREE.BufferAttribute(drift, 1));
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), WATER_SURFACE_BOUND + TRACER_OFFSET);
     const mat = new THREE.ShaderMaterial({
       vertexShader: TIDAL_PARTICLE_VERT,
       fragmentShader: TIDAL_PARTICLE_FRAG,
+      uniforms: this.tidalFluidMat.uniforms,
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-
-    return { points: new THREE.Points(geo, mat), baseDirs, speeds };
+    return new THREE.Points(geo, mat);
   }
 
   private buildOrbitRing(): void {
@@ -719,38 +665,6 @@ export class EarthMoonScene {
     this.tidalFluidMat.uniforms.uMoonDir.value.copy(this.moonDir);
 
     for (const m of this.arrowMats) m.uniforms.uTime.value = state.elapsed;
-
-    const posAttr = this.tidalParticles.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const energyAttr = this.tidalParticles.geometry.getAttribute('aEnergy') as THREE.BufferAttribute;
-    const arr = posAttr.array as Float32Array;
-    const enArr = energyAttr.array as Float32Array;
-    const t = state.elapsed;
-
-    for (let i = 0; i < this.tidalParticleSpeeds.length; i++) {
-      const ix = i * 3;
-      const bx = this.tidalParticleBaseDirs[ix];
-      const by = this.tidalParticleBaseDirs[ix + 1];
-      const bz = this.tidalParticleBaseDirs[ix + 2];
-
-      const ang = t * this.tidalParticleSpeeds[i] * 0.42;
-      const ca = Math.cos(ang);
-      const sa = Math.sin(ang);
-      const dx = bx * ca - bz * sa;
-      const dy = by;
-      const dz = bx * sa + bz * ca;
-
-      const cosM = dx * this.moonDir.x + dy * this.moonDir.y + dz * this.moonDir.z;
-      const cosS = dx * this.sunDir.x + dy * this.sunDir.y + dz * this.sunDir.z;
-      const p2 = 0.5 * (3 * cosM * cosM - 1) * LUNAR_TIDE + 0.5 * (3 * cosS * cosS - 1) * SOLAR_TIDE;
-      const r = EARTH_RADIUS * 1.135 * (1 + Math.max(-0.07, p2));
-
-      arr[ix] = dx * r;
-      arr[ix + 1] = dy * r;
-      arr[ix + 2] = dz * r;
-      enArr[i] = Math.min(1, Math.max(0, (p2 + 0.12) / 0.45));
-    }
-    posAttr.needsUpdate = true;
-    energyAttr.needsUpdate = true;
 
     const axis = new THREE.Vector3(1, 0, 0);
     const perp = new THREE.Vector3(-this.moonDir.z, 0, this.moonDir.x).normalize();
