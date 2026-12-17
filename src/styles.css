@@ -1,8 +1,8 @@
 :root {
   --bg-space: #030712;
-  --panel-bg: rgba(9, 18, 36, 0.72);
-  --panel-border: rgba(88, 175, 245, 0.28);
-  --panel-header-line: rgba(88, 175, 245, 0.35);
+  --panel-bg: rgba(9, 17, 32, 0.88);
+  --panel-border: rgba(127, 171, 213, 0.24);
+  --panel-header-line: rgba(127, 171, 213, 0.24);
   --text-main: #eaf4ff;
   --text-muted: #8ea9c8;
   --cyan: #38e2ff;
@@ -87,7 +87,7 @@ body,
   position: fixed;
   top: 14px;
   bottom: 58px;
-  width: clamp(260px, 23vw, 326px);
+  width: clamp(228px, 20vw, 304px);
   z-index: 6;
   display: flex;
   flex-direction: column;
@@ -111,7 +111,6 @@ body,
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
   border-radius: 7px;
-  backdrop-filter: blur(8px);
   box-shadow:
     inset 0 1px 0 rgba(160, 220, 255, 0.14),
     0 8px 24px rgba(0, 0, 0, 0.45);
@@ -125,7 +124,7 @@ body,
   gap: 7px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--panel-header-line);
-  background: linear-gradient(90deg, rgba(46, 120, 210, 0.22), rgba(10, 22, 46, 0.1));
+  background: linear-gradient(90deg, rgba(40, 80, 134, 0.23), rgba(10, 22, 46, 0.1));
 }
 
 .panel-icon {
@@ -396,7 +395,7 @@ body,
 
 @media (max-width: 1080px) {
   .hud-column {
-    width: 245px;
+    width: clamp(190px, 22vw, 232px);
   }
   .control-bar {
     flex-wrap: wrap;

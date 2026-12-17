@@ -28,56 +28,32 @@ const NEBULA_VERT = /* glsl */ `
 `;
 
 const NEBULA_FRAG = /* glsl */ `
-  uniform float uTime;
   varying vec3 vDir;
-
   float hash(vec3 p) {
     p = fract(p * 0.3183099 + 0.1);
     p *= 17.0;
     return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
   }
-
-  float noise(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
+  float noise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
     f = f * f * (3.0 - 2.0 * f);
     return mix(
-      mix(mix(hash(i + vec3(0,0,0)), hash(i + vec3(1,0,0)), f.x),
+      mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x),
           mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
       mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
-          mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y),
-      f.z
+          mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z
     );
   }
-
-  float fbm(vec3 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * noise(p);
-      p = p * 2.02 + vec3(0.31, -0.17, 0.23);
-      a *= 0.5;
-    }
-    return v;
-  }
-
   void main() {
     vec3 d = normalize(vDir);
-    float band = exp(-pow(d.y * 2.3 + d.x * 0.65, 2.0) * 1.45);
-    float n1 = fbm(d * 2.6 + vec3(uTime * 0.008, 0.0, 0.0));
-    float n2 = fbm(d * 5.2 - vec3(0.0, uTime * 0.006, 0.0));
-
-    vec3 deepVoid = vec3(0.008, 0.018, 0.048);
-    vec3 cosmicBlue = vec3(0.025, 0.085, 0.195);
-    vec3 nebulaCyan = vec3(0.04, 0.19, 0.34);
-    vec3 violetDust = vec3(0.09, 0.04, 0.18);
-
-    vec3 col = deepVoid;
-    col += cosmicBlue * band * (0.45 + 0.55 * n1);
-    col += nebulaCyan * smoothstep(0.45, 0.85, n1 * n2 * 1.65) * 0.55;
-    col += violetDust * smoothstep(0.52, 0.86, n2) * band * 0.45;
-
-    gl_FragColor = vec4(col, 1.0);
+    float latitude = dot(d, normalize(vec3(0.37, 0.91, -0.20)));
+    float band = exp(-latitude * latitude * 11.0);
+    float gas = 0.66 * noise(d * 3.4) + 0.25 * noise(d * 9.0) + 0.09 * noise(d * 23.0);
+    vec3 dark = vec3(0.0025, 0.0045, 0.012);
+    vec3 blue = vec3(0.007, 0.015, 0.037);
+    vec3 dust = vec3(0.008, 0.006, 0.024);
+    gl_FragColor = vec4(dark + blue * band * gas + dust * band * smoothstep(0.43, 0.78, gas), 1.0);
   }
 `;
 
@@ -85,7 +61,6 @@ const TIDAL_FLUID_VERT = /* glsl */ `
   uniform float uTime;
   uniform vec3 uMoonDir;
   uniform vec3 uSunDir;
-  uniform float uShellScale;
 
   varying vec3 vNormalWorld;
   varying vec3 vViewDir;
@@ -145,53 +120,26 @@ const TIDAL_FLUID_VERT = /* glsl */ `
 
   void main() {
     vec3 dir = normalize(position);
-    float baseR = ${(EARTH_RADIUS * 1.115).toFixed(3)} * uShellScale;
+    vec3 mDir = normalize(uMoonDir);
+    vec3 sDir = normalize(uSunDir);
+    float cosM = dot(dir, mDir);
+    float cosS = dot(dir, sDir);
+    float pot = 0.5 * (3.0 * cosM * cosM - 1.0) * 0.255
+              + 0.5 * (3.0 * cosS * cosS - 1.0) * 0.11;
+
     float r = evalTidalRadius(dir);
-
-    vec3 up = abs(dir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-    vec3 t1 = normalize(cross(up, dir));
-    vec3 t2 = normalize(cross(dir, t1));
-    float eps = 0.035;
-    vec3 p0 = dir * (baseR * r);
-    vec3 p1 = normalize(dir + t1 * eps) * (baseR * evalTidalRadius(normalize(dir + t1 * eps)));
-    vec3 p2 = normalize(dir + t2 * eps) * (baseR * evalTidalRadius(normalize(dir + t2 * eps)));
-    vec3 waveNormal = normalize(cross(p1 - p0, p2 - p0));
-    if (dot(waveNormal, dir) < 0.0) waveNormal = -waveNormal;
-
-    float cosM = dot(dir, normalize(uMoonDir));
-    float cosS = dot(dir, normalize(uSunDir));
-    float pot = 0.5 * (3.0 * cosM * cosM - 1.0) * 0.255 + 0.5 * (3.0 * cosS * cosS - 1.0) * 0.11;
-
+    // The large, illustrative bulges use the original displacement. Their
+    // analytic normal is stable; fine ripples are shading, not another shell.
+    vec3 grad = step(-0.075, pot) * (0.765 * cosM * mDir + 0.33 * cosS * sDir);
+    grad -= dir * dot(dir, grad);
+    vec3 waveNormal = normalize(dir - grad / r);
     vLocalDir = dir;
     vBulge = clamp((pot + 0.12) / 0.45, 0.0, 1.0);
 
-    vec4 worldPos = modelMatrix * vec4(p0, 1.0);
+    vec4 worldPos = modelMatrix * vec4(dir * (${(EARTH_RADIUS * 1.115).toFixed(3)} * r), 1.0);
     vNormalWorld = normalize(mat3(modelMatrix) * waveNormal);
     vViewDir = normalize(cameraPosition - worldPos.xyz);
-
     gl_Position = projectionMatrix * viewMatrix * worldPos;
-  }
-`;
-
-const TIDAL_BODY_FRAG = /* glsl */ `
-  uniform vec3 uKeyLightDir;
-  varying vec3 vNormalWorld;
-  varying vec3 vViewDir;
-  varying float vBulge;
-
-  void main() {
-    vec3 N = normalize(vNormalWorld);
-    vec3 V = normalize(vViewDir);
-    vec3 L = normalize(uKeyLightDir);
-    float NdotV = max(dot(N, V), 0.0);
-    float fresnel = pow(1.0 - NdotV, 2.0);
-    float diff = 0.45 + 0.55 * max(dot(N, L), 0.0);
-
-    vec3 deepWater = vec3(0.03, 0.34, 0.78);
-    vec3 cyanGlass = vec3(0.14, 0.78, 0.98);
-    vec3 col = mix(deepWater, cyanGlass, fresnel * 0.75 + vBulge * 0.35) * diff;
-    float alpha = clamp(0.05 + fresnel * 0.42 + vBulge * fresnel * 0.24, 0.04, 0.58);
-    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -199,77 +147,28 @@ const TIDAL_FLUID_FRAG = /* glsl */ `
   uniform float uTime;
   uniform vec3 uMoonDir;
   uniform vec3 uKeyLightDir;
-
   varying vec3 vNormalWorld;
   varying vec3 vViewDir;
   varying vec3 vLocalDir;
   varying float vBulge;
 
-  float hash(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-  }
-
-  float noise(vec3 x) {
-    vec3 i = floor(x);
-    vec3 f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(mix(hash(i + vec3(0,0,0)), hash(i + vec3(1,0,0)), f.x),
-          mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
-      mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x),
-          mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y),
-      f.z
-    );
-  }
-
-  float fbm(vec3 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 3; i++) {
-      v += a * noise(p);
-      p = p * 2.1 + vec3(0.21, -0.17, 0.29);
-      a *= 0.5;
-    }
-    return v;
-  }
-
   void main() {
-    vec3 N = normalize(vNormalWorld);
-    vec3 V = normalize(vViewDir);
-    vec3 L = normalize(uKeyLightDir);
-    vec3 mDir = normalize(uMoonDir);
-
-    float NdotV = max(dot(N, V), 0.0);
-    float fresnel = pow(1.0 - NdotV, 2.35);
-    float rimGlow = pow(1.0 - NdotV, 4.0);
-
-    vec3 p = vLocalDir * 4.8;
-    float q = fbm(p + vec3(uTime * 0.38, -uTime * 0.26, uTime * 0.3));
-    float causticRaw = fbm(p * 1.45 + vec3(q * 1.8) - mDir * uTime * 0.55);
-    float caustics = pow(smoothstep(0.36, 0.84, causticRaw), 1.65);
-
-    float cosM = abs(dot(normalize(vLocalDir), mDir));
-    float flowBands = smoothstep(0.78, 0.99, sin(cosM * 26.0 - uTime * 3.1 + q * 4.0) * 0.5 + 0.5);
-
-    vec3 H = normalize(L + V);
-    float spec = pow(max(dot(N, H), 0.0), 42.0) * (0.45 + 0.55 * vBulge);
-
-    vec3 deepSapphire = vec3(0.04, 0.44, 0.92);
-    vec3 electricCyan = vec3(0.18, 0.88, 1.0);
-    vec3 aquaCrest = vec3(0.72, 0.98, 1.0);
-
-    vec3 col = mix(deepSapphire, electricCyan, fresnel * 0.85 + vBulge * 0.45);
-    col += electricCyan * caustics * (0.38 + 0.55 * fresnel);
-    col += aquaCrest * flowBands * vBulge * (0.3 + 0.45 * fresnel);
-    col += vec3(0.88, 0.98, 1.0) * rimGlow * 0.9;
-    col += vec3(1.0, 0.98, 0.92) * spec * 0.95;
-
-    float alpha = 0.04 + fresnel * 0.65 + vBulge * fresnel * 0.32 + caustics * 0.14 + spec * 0.42;
-    alpha = clamp(alpha, 0.03, 0.86);
-
-    gl_FragColor = vec4(col, alpha);
+    vec3 n = normalize(vNormalWorld);
+    vec3 v = normalize(vViewDir);
+    vec3 d = normalize(vLocalDir);
+    float mu = max(0.0, dot(n, v));
+    float rim = pow(1.0 - mu, 3.25);
+    float contour = pow(1.0 - mu, 11.0);
+    float lit = smoothstep(-0.35, 0.82, dot(n, normalize(uKeyLightDir)));
+    float flowPhase = abs(dot(d, uMoonDir)) * 33.0 - uTime * 2.0 + sin(d.y * 13.0) * 0.9;
+    float strand = smoothstep(0.84, 0.995, sin(flowPhase)) * vBulge * rim;
+    vec3 water = mix(vec3(0.03, 0.22, 0.35), vec3(0.09, 0.62, 0.78), rim * 0.66 + 0.21 * lit);
+    water += vec3(0.14, 0.40, 0.47) * strand * 0.32;
+    // At normal incidence this annotation is nearly invisible, leaving the
+    // Earth's surface readable. Grazing angles outline the two tidal lobes.
+    float opacity = (0.012 + rim * 0.36 + contour * 0.46 + strand * 0.12)
+                  * mix(0.52, 1.0, vBulge);
+    gl_FragColor = vec4(water, opacity);
   }
 `;
 
@@ -285,12 +184,17 @@ const ATMOSPHERE_VERT = /* glsl */ `
 `;
 
 const ATMOSPHERE_FRAG = /* glsl */ `
+  uniform vec3 uKeyLightDir;
   varying vec3 vNormal;
   varying vec3 vViewDir;
+
   void main() {
-    float rim = pow(clamp(0.74 - dot(vNormal, vViewDir), 0.0, 1.0), 3.1);
-    vec3 col = mix(vec3(0.08, 0.48, 1.0), vec3(0.42, 0.94, 1.0), rim);
-    gl_FragColor = vec4(col, rim * 0.72);
+    vec3 n = normalize(vNormal);
+    float grazing = abs(dot(n, normalize(vViewDir)));
+    float rim = exp(-grazing * grazing * 26.0) * smoothstep(0.0, 0.065, grazing);
+    float lit = smoothstep(-0.34, 0.70, dot(n, normalize(uKeyLightDir)));
+    vec3 sky = mix(vec3(0.026, 0.13, 0.46), vec3(0.098, 0.47, 0.96), lit);
+    gl_FragColor = vec4(sky, rim * mix(0.19, 0.69, lit));
   }
 `;
 
@@ -301,7 +205,7 @@ const TIDAL_PARTICLE_VERT = /* glsl */ `
   void main() {
     vEnergy = aEnergy;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aSize * (180.0 / -mvPos.z);
+    gl_PointSize = clamp(aSize * (53.0 / -mvPos.z), 1.0, 4.3);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -311,10 +215,10 @@ const TIDAL_PARTICLE_FRAG = /* glsl */ `
   void main() {
     float d = length(gl_PointCoord - vec2(0.5));
     if (d > 0.5) discard;
-    float halo = smoothstep(0.5, 0.0, d);
-    float core = smoothstep(0.24, 0.0, d);
+    float halo = 1.0 - smoothstep(0.05, 0.5, d);
+    float core = 1.0 - smoothstep(0.02, 0.24, d);
     vec3 col = mix(vec3(0.18, 0.82, 1.0), vec3(0.85, 0.98, 1.0), core * 0.7 + vEnergy * 0.3);
-    gl_FragColor = vec4(col, halo * (0.45 + 0.55 * vEnergy));
+    gl_FragColor = vec4(col * 0.52, halo * (0.15 + 0.60 * vEnergy));
   }
 `;
 
@@ -340,7 +244,7 @@ const ENERGY_ARROW_FRAG = /* glsl */ `
   void main() {
     float fresnel = pow(1.0 - max(dot(normalize(vNormal), normalize(vViewDir)), 0.0), 1.6);
     float pulse = 0.72 + 0.28 * sin(vUv.y * 12.0 - uTime * 6.0);
-    vec3 col = uColor * (0.95 + 0.55 * pulse) + vec3(0.95) * fresnel * 0.45;
+    vec3 col = uColor * (0.69 + 0.16 * pulse) + vec3(0.16) * fresnel;
     gl_FragColor = vec4(col, 0.94);
   }
 `;
@@ -360,10 +264,32 @@ const FLUX_RIBBON_FRAG = /* glsl */ `
   varying vec2 vUv;
   void main() {
     float flow = sin(vUv.x * 24.0 - uTime * 4.2) * 0.5 + 0.5;
-    float edgeFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
+    float edgeFade = smoothstep(0.0, 0.14, vUv.x) * (1.0 - smoothstep(0.86, 1.0, vUv.x));
     vec3 col = mix(uColorA, uColorB, vUv.x);
-    float alpha = edgeFade * (0.14 + 0.36 * pow(flow, 2.2));
+    float alpha = edgeFade * (0.05 + 0.24 * pow(flow, 2.2));
     gl_FragColor = vec4(col * 1.25, alpha);
+  }
+`;
+
+// Orbit is an illustrative guide. Do not draw its near edge across the
+// geographical disk, even when the guide is in front of the Earth in depth.
+const ORBIT_VERT = /* glsl */ `
+  varying vec3 vWorld;
+  void main() {
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorld = world.xyz;
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`;
+const ORBIT_FRAG = /* glsl */ `
+  varying vec3 vWorld;
+  void main() {
+    vec3 ray = normalize(vWorld - cameraPosition);
+    float diskDistance = length(cross(ray, cameraPosition));
+    float outside = smoothstep(${(EARTH_RADIUS * 1.025).toFixed(3)}, ${(EARTH_RADIUS * 1.085).toFixed(3)}, diskDistance);
+    if (outside <= 0.0) discard;
+    float nearSide = dot(normalize(vWorld), normalize(cameraPosition)) * 0.5 + 0.5;
+    gl_FragColor = vec4(vec3(0.26, 0.43, 0.61), outside * mix(0.20, 0.65, nearSide));
   }
 `;
 
@@ -380,7 +306,7 @@ const STARFIELD_VERT = /* glsl */ `
     float twinkle = 0.62 + 0.38 * sin(uTime * 1.9 + aPhase);
     vAlpha = twinkle;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_PointSize = aScale * (230.0 / -mvPos.z);
+    gl_PointSize = clamp(aScale * (110.0 / -mvPos.z), 1.0, 4.5);
     gl_Position = projectionMatrix * mvPos;
   }
 `;
@@ -392,10 +318,10 @@ const STARFIELD_FRAG = /* glsl */ `
     vec2 uv = gl_PointCoord - vec2(0.5);
     float d = length(uv);
     if (d > 0.5) discard;
-    float core = smoothstep(0.5, 0.04, d);
+    float core = (1.0 - smoothstep(0.04, 0.5, d));
     float flare = exp(-abs(uv.x) * 18.0) * exp(-abs(uv.y) * 5.0) + exp(-abs(uv.y) * 18.0) * exp(-abs(uv.x) * 5.0);
     float intensity = clamp(core + flare * 0.35, 0.0, 1.0);
-    gl_FragColor = vec4(vColor, intensity * vAlpha);
+    gl_FragColor = vec4(vColor, intensity * vAlpha * 0.64);
   }
 `;
 
@@ -408,20 +334,17 @@ export class EarthMoonScene {
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
 
-  private nebulaMat: THREE.ShaderMaterial;
   private starMat: THREE.ShaderMaterial;
 
   private earthGroup: THREE.Group;
   private earthMesh: THREE.Mesh;
   private cloudsMesh: THREE.Mesh;
-  private tidalBodyMat: THREE.ShaderMaterial;
   private tidalFluidMat: THREE.ShaderMaterial;
   private tidalParticles: THREE.Points;
   private tidalParticleBaseDirs: Float32Array;
   private tidalParticleSpeeds: Float32Array;
 
   private moonMesh: THREE.Mesh;
-  private moonGlowSprite: THREE.Sprite;
 
   private arrowMats: THREE.ShaderMaterial[] = [];
   private earthToMoonArrow: THREE.Group;
@@ -432,12 +355,12 @@ export class EarthMoonScene {
   private fluxMat: THREE.ShaderMaterial;
 
   private solarTideDir = new THREE.Vector3(-1, 0, 0);
-  private keyLightDir = new THREE.Vector3(-0.45, 0.36, 0.82).normalize();
+  private keyLightDir = new THREE.Vector3(-0.76, 0.32, 0.62).normalize();
   private moonPos = new THREE.Vector3();
   private moonDir = new THREE.Vector3(1, 0, 0);
 
   private callouts: CalloutDef[] = [];
-  private defaultCamPos = new THREE.Vector3(0, 3.1, 13.1);
+  private readonly defaultCamPos = new THREE.Vector3(0, 10.0, 16.8);
 
   constructor(container: HTMLElement, calloutLayer: HTMLElement) {
     this.container = container;
@@ -451,7 +374,7 @@ export class EarthMoonScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.0;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -467,9 +390,9 @@ export class EarthMoonScene {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(container.clientWidth, container.clientHeight),
-      0.52,
-      0.72,
-      0.64
+      0.20,
+      0.30,
+      0.91
     );
     this.composer.addPass(bloomPass);
     this.composer.addPass(new OutputPass());
@@ -482,46 +405,46 @@ export class EarthMoonScene {
     this.controls.target.set(0, 0, 0);
 
     // Balanced studio + orbital lighting so continents are vivid and 3D relief pops
-    const ambient = new THREE.AmbientLight('#587eb8', 0.72);
+    const ambient = new THREE.AmbientLight('#9ab2cc', 0.43);
     this.scene.add(ambient);
 
-    const sunLight = new THREE.DirectionalLight('#fff6e8', 2.75);
+    const sunLight = new THREE.DirectionalLight('#fff5e6', 2.55);
     sunLight.position.copy(this.keyLightDir).multiplyScalar(32);
     this.scene.add(sunLight);
 
-    const rimFill = new THREE.DirectionalLight('#38c0ff', 0.95);
+    const rimFill = new THREE.DirectionalLight('#6c97db', 0.48);
     rimFill.position.set(14, 6, -8);
     this.scene.add(rimFill);
 
-    // Volumetric Deep-Space Nebula Skybox
-    this.nebulaMat = new THREE.ShaderMaterial({
+    // Low-luminance celestial background, separate from the scene lights.
+    const nebulaMat = new THREE.ShaderMaterial({
       vertexShader: NEBULA_VERT,
       fragmentShader: NEBULA_FRAG,
-      uniforms: { uTime: { value: 0 } },
       side: THREE.BackSide,
       depthWrite: false,
     });
-    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(120, 48, 32), this.nebulaMat));
+    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(120, 32, 20), nebulaMat));
 
     this.starMat = this.buildStarfield();
 
-    // NASA 2K Earth PBR textures
-    const fallbackEarth = createEarthTextures();
+    // Reuse the project's bundled maps. Generate fallbacks only on error
+    // instead of allocating procedural canvases on every successful load.
+    let earthFallback: ReturnType<typeof createEarthTextures> | undefined;
+    let moonFallback: ReturnType<typeof createMoonTextures> | undefined;
+    const fallbackEarth = () => earthFallback ??= createEarthTextures();
+    const fallbackMoon = () => moonFallback ??= createMoonTextures();
     const loader = new THREE.TextureLoader();
-    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-
-    const loadTex = (url: string, fallback: THREE.Texture, srgb: boolean): THREE.Texture => {
-      const t = loader.load(url);
+    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const loadTex = (name: string, srgb: boolean, onError: () => void): THREE.Texture => {
+      const t = loader.load(`${import.meta.env.BASE_URL}textures/${name}`, undefined, undefined, () => {
+        onError();
+        t.dispose();
+      });
       t.anisotropy = maxAniso;
       if (srgb) t.colorSpace = THREE.SRGBColorSpace;
       t.wrapS = THREE.RepeatWrapping;
-      return t || fallback;
+      return t;
     };
-
-    const earthColorMap = loadTex('./textures/earth_atmos_2048.jpg', fallbackEarth.colorMap, true);
-    const earthNormalMap = loadTex('./textures/earth_normal_2048.jpg', fallbackEarth.specularMap, false);
-    const earthSpecularMap = loadTex('./textures/earth_specular_2048.jpg', fallbackEarth.specularMap, false);
-    const earthCloudsMap = loadTex('./textures/earth_clouds_1024.png', fallbackEarth.cloudsMap, true);
 
     this.earthGroup = new THREE.Group();
     this.earthGroup.rotation.z = THREE.MathUtils.degToRad(-23.4);
@@ -529,24 +452,28 @@ export class EarthMoonScene {
 
     const earthGeo = new THREE.SphereGeometry(EARTH_RADIUS, 96, 96);
     const earthMat = new THREE.MeshPhongMaterial({
-      map: earthColorMap,
-      normalMap: earthNormalMap,
-      normalScale: new THREE.Vector2(1.15, 1.15),
-      specularMap: earthSpecularMap,
-      specular: new THREE.Color('#64c8ff'),
-      shininess: 32,
+      normalScale: new THREE.Vector2(0.62, 0.62),
+      specular: new THREE.Color('#304665'),
+      shininess: 54,
     });
+    earthMat.map = loadTex('earth_atmos_2048.jpg', true, () => { earthMat.map = fallbackEarth().colorMap; });
+    earthMat.normalMap = loadTex('earth_normal_2048.jpg', false, () => {
+      earthMat.normalMap = null;
+      earthMat.needsUpdate = true;
+    });
+    earthMat.specularMap = loadTex('earth_specular_2048.jpg', false, () => { earthMat.specularMap = fallbackEarth().specularMap; });
     this.earthMesh = new THREE.Mesh(earthGeo, earthMat);
     this.earthGroup.add(this.earthMesh);
 
-    const cloudsGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.016, 72, 72);
+    const cloudsGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.012, 72, 72);
     const cloudsMat = new THREE.MeshLambertMaterial({
-      map: earthCloudsMap,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.74,
       depthWrite: false,
     });
+    cloudsMat.map = loadTex('earth_clouds_1024.png', true, () => { cloudsMat.map = fallbackEarth().cloudsMap; });
     this.cloudsMesh = new THREE.Mesh(cloudsGeo, cloudsMat);
+    this.cloudsMesh.renderOrder = 2;
     this.earthGroup.add(this.cloudsMesh);
 
     const axisGeo = new THREE.BufferGeometry().setFromPoints([
@@ -560,36 +487,22 @@ export class EarthMoonScene {
     });
     this.earthGroup.add(new THREE.Line(axisGeo, axisMat));
 
-    const atmoGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.085, 64, 64);
+    const atmoGeo = new THREE.SphereGeometry(EARTH_RADIUS * 1.031, 64, 64);
     const atmoMat = new THREE.ShaderMaterial({
       vertexShader: ATMOSPHERE_VERT,
       fragmentShader: ATMOSPHERE_FRAG,
+      uniforms: { uKeyLightDir: { value: this.keyLightDir } },
       transparent: true,
       blending: THREE.AdditiveBlending,
       side: THREE.BackSide,
       depthWrite: false,
     });
-    this.scene.add(new THREE.Mesh(atmoGeo, atmoMat));
+    const atmosphere = new THREE.Mesh(atmoGeo, atmoMat);
+    atmosphere.renderOrder = 1;
+    this.scene.add(atmosphere);
 
-    // Dual-layer Fluid Tidal Bulge: (1) Translucent liquid glass body + (2) Additive caustic/specular wave crest
-    const tidalGeo = new THREE.SphereGeometry(1, 128, 128);
-    this.tidalBodyMat = new THREE.ShaderMaterial({
-      vertexShader: TIDAL_FLUID_VERT,
-      fragmentShader: TIDAL_BODY_FRAG,
-      uniforms: {
-        uTime: { value: 0 },
-        uMoonDir: { value: new THREE.Vector3(1, 0, 0) },
-        uSunDir: { value: this.solarTideDir.clone() },
-        uKeyLightDir: { value: this.keyLightDir.clone() },
-        uShellScale: { value: 0.992 },
-      },
-      transparent: true,
-      blending: THREE.NormalBlending,
-      depthWrite: false,
-      side: THREE.FrontSide,
-    });
-    this.scene.add(new THREE.Mesh(tidalGeo, this.tidalBodyMat));
-
+    // One transparent view of the equilibrium tide, despite exaggerated scale.
+    const tidalGeo = new THREE.SphereGeometry(1, 96, 64);
     this.tidalFluidMat = new THREE.ShaderMaterial({
       vertexShader: TIDAL_FLUID_VERT,
       fragmentShader: TIDAL_FLUID_FRAG,
@@ -598,40 +511,35 @@ export class EarthMoonScene {
         uMoonDir: { value: new THREE.Vector3(1, 0, 0) },
         uSunDir: { value: this.solarTideDir.clone() },
         uKeyLightDir: { value: this.keyLightDir.clone() },
-        uShellScale: { value: 1.0 },
       },
       transparent: true,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
       depthWrite: false,
       side: THREE.FrontSide,
     });
-    this.scene.add(new THREE.Mesh(tidalGeo, this.tidalFluidMat));
+    const tide = new THREE.Mesh(tidalGeo, this.tidalFluidMat);
+    tide.renderOrder = 3;
+    this.scene.add(tide);
 
-    const { points, baseDirs, speeds } = this.buildTidalParticles(1600);
+    const { points, baseDirs, speeds } = this.buildTidalParticles(650);
     this.tidalParticles = points;
     this.tidalParticleBaseDirs = baseDirs;
     this.tidalParticleSpeeds = speeds;
+    this.tidalParticles.renderOrder = 4;
     this.scene.add(this.tidalParticles);
 
     this.buildOrbitRing();
 
-    const fallbackMoon = createMoonTextures();
-    const moonColorMap = loadTex('./textures/moon_1024.jpg', fallbackMoon.colorMap, true);
-    const moonBumpMap = loadTex('./textures/moon_1024.jpg', fallbackMoon.bumpMap, false);
-
     const moonGeo = new THREE.SphereGeometry(MOON_RADIUS, 64, 64);
     const moonMat = new THREE.MeshStandardMaterial({
-      map: moonColorMap,
-      bumpMap: moonBumpMap,
-      bumpScale: 0.065,
+      bumpScale: 0.034,
       roughness: 0.88,
-      metalness: 0.02,
+      metalness: 0.0,
     });
+    moonMat.map = loadTex('moon_1024.jpg', true, () => { moonMat.map = fallbackMoon().colorMap; });
+    moonMat.bumpMap = loadTex('moon_1024.jpg', false, () => { moonMat.bumpMap = fallbackMoon().bumpMap; });
     this.moonMesh = new THREE.Mesh(moonGeo, moonMat);
     this.scene.add(this.moonMesh);
-
-    this.moonGlowSprite = this.createGlowSprite('#c4e0ff', 2.05);
-    this.scene.add(this.moonGlowSprite);
 
     this.earthToMoonArrow = this.createEnergyForceArrow('#f062ff', 1.25);
     this.moonToEarthArrow = this.createEnergyForceArrow('#34ebff', 1.25);
@@ -660,7 +568,7 @@ export class EarthMoonScene {
   }
 
   private buildStarfield(): THREE.ShaderMaterial {
-    const count = 2400;
+    const count = 2000;
     const positions = new Float32Array(count * 3);
     const scales = new Float32Array(count);
     const phases = new Float32Array(count);
@@ -767,31 +675,13 @@ export class EarthMoonScene {
     }
 
     const orbitGeo = new THREE.BufferGeometry().setFromPoints(pts);
-    const orbitMat = new THREE.LineBasicMaterial({
-      color: '#d8eeff',
+    const orbitMat = new THREE.ShaderMaterial({
+      vertexShader: ORBIT_VERT,
+      fragmentShader: ORBIT_FRAG,
       transparent: true,
-      opacity: 0.65,
-    });
-    this.scene.add(new THREE.LineLoop(orbitGeo, orbitMat));
-
-    const curve = new THREE.CatmullRomCurve3(pts.slice(0, -1), true);
-    const tubeGeo = new THREE.TubeGeometry(curve, 180, 0.022, 8, true);
-    const tubeMat = new THREE.MeshBasicMaterial({
-      color: '#4fd8ff',
-      transparent: true,
-      opacity: 0.32,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    this.scene.add(new THREE.Mesh(tubeGeo, tubeMat));
-
-    const nodeGeo = new THREE.SphereGeometry(0.088, 16, 16);
-    const nodeMat = new THREE.MeshBasicMaterial({ color: '#e6f6ff' });
-    const n1 = new THREE.Mesh(nodeGeo, nodeMat);
-    n1.position.copy(this.getOrbitPoint(Math.PI * 0.42));
-    const n2 = new THREE.Mesh(nodeGeo, nodeMat);
-    n2.position.copy(this.getOrbitPoint(Math.PI * 1.18));
-    this.scene.add(n1, n2);
+    this.scene.add(new THREE.LineLoop(orbitGeo, orbitMat));
   }
 
   private buildFluxRibbons(): void {
@@ -808,7 +698,7 @@ export class EarthMoonScene {
         new THREE.Vector3((EARTH_RADIUS + ORBIT_SEMI_MAJOR) * 0.5, off.y, off.z),
         new THREE.Vector3(ORBIT_SEMI_MAJOR - MOON_RADIUS * 1.15, 0, 0)
       );
-      const geo = new THREE.TubeGeometry(curve, 40, 0.016, 6, false);
+      const geo = new THREE.TubeGeometry(curve, 40, 0.009, 5, false);
       this.fluxGroup.add(new THREE.Mesh(geo, this.fluxMat));
     }
   }
@@ -828,42 +718,18 @@ export class EarthMoonScene {
 
     const shaftLen = length * 0.72;
     const shaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.048, 0.048, shaftLen, 16),
+      new THREE.CylinderGeometry(0.027, 0.027, shaftLen, 16),
       mat
     );
     shaft.rotation.z = -Math.PI / 2;
     shaft.position.x = shaftLen * 0.5;
 
-    const head = new THREE.Mesh(new THREE.ConeGeometry(0.135, length * 0.28, 16), mat);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.087, length * 0.28, 16), mat);
     head.rotation.z = -Math.PI / 2;
     head.position.x = shaftLen + length * 0.14;
 
     group.add(shaft, head);
     return group;
-  }
-
-  private createGlowSprite(hexColor: string, scale: number): THREE.Sprite {
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
-    const ctx = c.getContext('2d')!;
-    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
-    g.addColorStop(0, hexColor);
-    g.addColorStop(0.32, 'rgba(130, 200, 255, 0.32)');
-    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 128, 128);
-
-    const tex = new THREE.CanvasTexture(c);
-    const mat = new THREE.SpriteMaterial({
-      map: tex,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(scale, scale, 1);
-    return sprite;
   }
 
   private getOrbitPoint(angle: number): THREE.Vector3 {
@@ -932,13 +798,9 @@ export class EarthMoonScene {
 
     this.moonMesh.position.copy(this.moonPos);
     this.moonMesh.lookAt(0, 0, 0);
-    this.moonGlowSprite.position.copy(this.moonPos);
 
-    this.nebulaMat.uniforms.uTime.value = state.elapsed;
     this.starMat.uniforms.uTime.value = state.elapsed;
 
-    this.tidalBodyMat.uniforms.uTime.value = state.elapsed;
-    this.tidalBodyMat.uniforms.uMoonDir.value.copy(this.moonDir);
     this.tidalFluidMat.uniforms.uTime.value = state.elapsed;
     this.tidalFluidMat.uniforms.uMoonDir.value.copy(this.moonDir);
 
@@ -1028,12 +890,12 @@ export class EarthMoonScene {
 
     const midEM = this.moonPos.clone().multiplyScalar(0.56);
     const positions: Record<string, THREE.Vector3> = {
-      orbit: new THREE.Vector3(-0.3, 3.7, 0),
+      orbit: new THREE.Vector3(-0.3, 4.05, 0),
       axial: new THREE.Vector3(-0.2, EARTH_RADIUS + 0.98, 0),
-      'lunar-bulge': this.moonDir.clone().multiplyScalar(EARTH_RADIUS + 0.96).add(new THREE.Vector3(0, -0.58, 0)),
+      'lunar-bulge': this.moonDir.clone().multiplyScalar(EARTH_RADIUS + 1.08).add(new THREE.Vector3(0, -0.97, 0)),
       'solar-bulge': this.moonDir.clone().multiplyScalar(-(EARTH_RADIUS + 1.28)).add(new THREE.Vector3(0, -0.88, 0)),
       'pull-em': midEM.clone().add(new THREE.Vector3(0, 1.18, 0)),
-      'pull-me': midEM.clone().add(new THREE.Vector3(0, -0.96, 0)),
+      'pull-me': midEM.clone().add(new THREE.Vector3(0, -1.56, 0)),
       distance: new THREE.Vector3(1.15, -3.55, 0),
       formula: new THREE.Vector3(3.15, -3.85, 0),
     };
