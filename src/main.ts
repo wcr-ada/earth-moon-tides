@@ -121,7 +121,6 @@ window.addEventListener('keydown', (e) => {
 applyLanguage(currentLang);
 
 let lastTs = performance.now();
-let waterElapsed = 0;
 
 function tick(now: number): void {
   requestAnimationFrame(tick);
@@ -130,14 +129,12 @@ function tick(now: number): void {
   lastTs = now;
 
   if (!state.paused) {
-    // Decorative ripples are not accelerated by the orbital playback slider.
-    waterElapsed += dt;
     state.elapsed += dt * state.speed;
     state.phase = (state.phase + (dt * state.speed) / 36) % 1;
     state.earthRotation += dt * state.speed * 0.28;
   }
 
-  mainScene.update(state, waterElapsed);
+  mainScene.update(state);
   interiorScene.update(state.elapsed);
   hud.update(state);
 }
