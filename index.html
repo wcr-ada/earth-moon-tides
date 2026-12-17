@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Earth-Moon Orbital Mechanics &amp; Tidal Simulation</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- Main 3D WebGL Canvas -->
+      <div id="scene-container"></div>
+
+      <!-- Projected 3D Callout Labels -->
+      <div id="callout-layer" aria-hidden="true"></div>
+
+      <!-- Left HUD Column -->
+      <aside class="hud-column hud-left">
+        <section class="hud-panel" id="panel-orbital">
+          <header class="panel-header">
+            <span class="panel-icon">◎</span>
+            <h2>ORBITAL MECHANICS</h2>
+          </header>
+          <div class="panel-body">
+            <div class="panel-subtitle">ORBITAL FORCE VECTORS</div>
+            <canvas id="canvas-orbital-vectors" width="320" height="168"></canvas>
+            <div class="telemetry-strip">
+              <span>F<sub>g</sub> <strong id="val-force">1.98×10²⁰ N</strong></span>
+              <span>v<sub>orb</sub> <strong id="val-velocity">1.022 km/s</strong></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="hud-panel" id="panel-tidal-cycle">
+          <header class="panel-header">
+            <span class="panel-icon">ⓘ</span>
+            <h2>TIDAL ANALYSIS</h2>
+          </header>
+          <div class="panel-body">
+            <div class="panel-subtitle">TIDAL AMPLITUDE OVER CYCLE</div>
+            <canvas id="canvas-tidal-cycle" width="320" height="158"></canvas>
+          </div>
+        </section>
+
+        <section class="hud-panel" id="panel-spring-neap">
+          <header class="panel-header">
+            <span class="panel-icon">≋</span>
+            <h2>SPRING &amp; NEAP TIDES</h2>
+          </header>
+          <div class="panel-body">
+            <div class="panel-subtitle">TIDAL AMPLITUDE OVER CYCLE</div>
+            <canvas id="canvas-spring-neap" width="320" height="148"></canvas>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Right HUD Column -->
+      <aside class="hud-column hud-right">
+        <section class="hud-panel" id="panel-lunar-phases">
+          <header class="panel-header">
+            <span class="panel-icon">◑</span>
+            <h2>LUNAR PHASES</h2>
+          </header>
+          <div class="panel-body">
+            <div class="panel-subtitle">LUNAR PHASE CYCLE <span id="val-synodic-day" class="accent-pill">DAY 14.8</span></div>
+            <div id="lunar-phase-grid" class="phase-grid"></div>
+          </div>
+        </section>
+
+        <section class="hud-panel" id="panel-tidal-formation">
+          <header class="panel-header">
+            <span class="panel-icon">❖</span>
+            <h2>TIDAL FORMATION AMPLITUDE</h2>
+          </header>
+          <div class="panel-body">
+            <div class="panel-subtitle">RELATIVE TIDAL AMPLITUDE</div>
+            <canvas id="canvas-tidal-formation" width="320" height="168"></canvas>
+          </div>
+        </section>
+
+        <section class="hud-panel" id="panel-lunar-interior">
+          <header class="panel-header">
+            <span class="panel-icon">◉</span>
+            <h2>LUNAR INTERIOR CROSS-SECTION</h2>
+          </header>
+          <div class="panel-body interior-body">
+            <div class="panel-subtitle">LUNAR INTERIOR &amp; ALIGNMENT</div>
+            <div class="interior-stage">
+              <div id="lunar-interior-canvas"></div>
+              <div class="interior-legend">
+                <div class="legend-item">
+                  <span class="dot crust"></span>
+                  <div>
+                    <div class="legend-title">CRUST</div>
+                    <div class="legend-meta">~50 km Anorthosite</div>
+                  </div>
+                </div>
+                <div class="legend-item">
+                  <span class="dot mantle"></span>
+                  <div>
+                    <div class="legend-title">MANTLE</div>
+                    <div class="legend-meta">Silicate Rock</div>
+                  </div>
+                </div>
+                <div class="legend-item">
+                  <span class="dot outer-core"></span>
+                  <div>
+                    <div class="legend-title">OUTER CORE</div>
+                    <div class="legend-meta">Molten Fe-Ni</div>
+                  </div>
+                </div>
+                <div class="legend-item">
+                  <span class="dot inner-core"></span>
+                  <div>
+                    <div class="legend-title">INNER CORE</div>
+                    <div class="legend-meta">~1,600 K Solid</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Bottom Interactive Control Bar -->
+      <footer class="control-bar">
+        <button id="btn-play" class="ctrl-btn primary" title="Play / Pause (Space)">⏸ Pause</button>
+        <label class="speed-control">
+          <span>Speed</span>
+          <input id="slider-speed" type="range" min="0.1" max="4" step="0.1" value="1" />
+          <span id="val-speed">1.0×</span>
+        </label>
+        <div class="divider"></div>
+        <button class="ctrl-btn preset-btn" data-phase="0">New</button>
+        <button class="ctrl-btn preset-btn" data-phase="0.25">1st Qtr</button>
+        <button class="ctrl-btn preset-btn" data-phase="0.5">Full</button>
+        <button class="ctrl-btn preset-btn" data-phase="0.75">Last Qtr</button>
+        <div class="divider"></div>
+        <button id="btn-labels" class="ctrl-btn active" title="Toggle 3D Labels (L)">Labels</button>
+        <button id="btn-audio" class="ctrl-btn" title="Toggle Space Ambient Audio">🔇 Audio</button>
+        <button id="btn-reset" class="ctrl-btn" title="Reset Camera (R)">Reset View</button>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
